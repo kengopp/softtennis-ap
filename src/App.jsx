@@ -4656,6 +4656,42 @@ function ptrCanStart(target, touch) {
   if (!fixed && (window.scrollY || document.documentElement.scrollTop || 0) > 0) return false;
   return true;
 }
+// ★新しいバージョンの確認（2026-11-29）：引っ張って更新したとき、Vercelに新しいプログラムが上がっていれば
+//   ページを読み込み直して最新にする（上がっていなければ、今までどおり今の画面のままデータだけ更新）。
+//   ・アプリの入口（index.html）を取り直し、そこに書かれているプログラム・CSSのファイル名が
+//     今動いているものと違えば「新しい版あり」と判断する（ビルドのたびにファイル名が変わるため）
+//   ・あとから自動で足されるスクリプトがあっても誤判定しないよう、「入口に書かれているのに今の画面に無いもの」があるかで見る
+//   ・電波が悪いときは2秒で打ち切り、「新しい版なし」として扱う
+async function checkNewAppVersion(timeoutMs = 2000) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(`/?_v=${Date.now()}`, { cache: "no-store", signal: ctrl?.signal });
+    if (!res.ok) return false;
+    const html = await res.text();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const pathsOf = (root) => {
+      const out = new Set();
+      root.querySelectorAll('script[src],link[rel="stylesheet"][href],link[rel="modulepreload"][href]').forEach(el => {
+        const raw = el.getAttribute("src") || el.getAttribute("href");
+        try {
+          const u = new URL(raw, window.location.href);
+          if (u.origin === window.location.origin) out.add(u.pathname);
+        } catch (e) {}
+      });
+      return out;
+    };
+    const latest = pathsOf(doc), current = pathsOf(document);
+    if (latest.size === 0 || current.size === 0) return false;
+    for (const p of latest) if (!current.has(p)) return true;
+    return false;
+  } catch (e) {
+    return false;   // 打ち切り・オフラインなど
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function PullToRefresh({ onRefresh }) {
   const ballRef = useRef(null), iconRef = useRef(null);
   const [toast, setToast] = useState("");
@@ -4686,7 +4722,15 @@ function PullToRefresh({ onRefresh }) {
       if (icon()) { icon().style.opacity = "1"; icon().style.transform = ""; icon().style.animation = "st-ptr-spin .8s linear infinite"; }
       for (const f of ptrBeforeRun) { try { f(); } catch (e) { console.error(e); } }
       const t0 = Date.now();
-      try { await onRefresh(); } catch (e) { console.error(e); }
+      let result = null;
+      try { result = await onRefresh(); } catch (e) { console.error(e); }
+      // ★新しいバージョンがあった：案内を出してからページを読み込み直す（くるくるは回したまま）
+      if (result === "reload") {
+        setToast("新しいバージョンに更新しています…");
+        skipUnloadConfirm = true;   // 「アプリを終了しますか？」は出さない
+        setTimeout(() => window.location.reload(), 1000);
+        return;
+      }
       const wait = Math.max(0, 600 - (Date.now() - t0));   // くるっと回るのが見える時間
       setTimeout(() => { hide(); s.busy = false; setToast("最新の情報に更新しました"); setTimeout(() => setToast(""), 1800); }, wait);
     };
@@ -30888,8 +30932,15 @@ export default function App() {
   // ★引っ張って更新（2026-11-27）：データの一時記憶を捨てて、今の画面を作り直す（画面の場所はそのまま）
   const [ptrKey, setPtrKey] = useState(0);
   const handlePullRefresh = useCallback(async () => {
+    // ★新しいバージョンの確認は、データの取り直しと同時に始める（ふだんの更新の速さは変えない）
+    const versionP = checkNewAppVersion();
     clearScreenCache();
     setPtrKey(k => k + 1);
+    const hasNew = await versionP;
+    // ★試合の記録画面では読み込み直さない（記録中にホームへ戻ってしまうのを防ぐ）。次に別の画面で引っ張ったときに更新される
+    const cur = lastSnapRef.current?.screen;
+    if (hasNew && cur !== "record" && cur !== "teamMatchRecord") return "reload";
+    return null;
   }, []);
   const screenEl = (() => {
   // ログイン状態確認中は簡易ローディング表示
