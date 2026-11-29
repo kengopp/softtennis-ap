@@ -13986,7 +13986,7 @@ function HomeScreen({ onNew, onNewTeamMatch, onOpen, onNavigate, onGoPlayerStats
                 <div style={{ fontSize:11,fontWeight:800,color:C.textSec,marginBottom:8 }}>次の試合予定</div>
                 {upcomingTournaments.map((t, idx) => {
                   const d = daysUntil(t.start_date);
-                  const countdownLabel = d >= 0 ? `あと${d}日` : "開催中";
+                  const countdownLabel = d > 0 ? `あと${d}日` : "開催中"; // ★今日始まる大会（あと0日）も開催中と表示する
                   const participantCount = (t.participant_player_ids || []).length;
                   return (
                   <div key={t.id ?? idx} style={{ ...S.card, padding:16, marginBottom: idx===upcomingTournaments.length-1?0:10, borderLeft:`4px solid ${C.textSec}` }}>
