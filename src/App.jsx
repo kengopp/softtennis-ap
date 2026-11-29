@@ -22669,15 +22669,13 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
 // ============================================================
 // ★試合サマリー／AI総評／改善優先順位／詳細分析パネル
 // ============================================================
-// ★part："summary"＝①試合サマリーだけ／"details"＝②詳細分析だけ／"all"＝両方
-//   スタッツタブでは、詳細分析を選手ごとの内訳の下（LINE共有ボタンの上）に置くため分けて使う。
+// ★スタッツタブの「試合サマリー」は誰も見ていないため削除し、②詳細分析だけを表示する。
+//   （part引数は呼び出し側との互換のため残している）
 function MatchSummaryPanel({ match, part="all" }) {
   const sum = calcMatchSummary(match);
   const highlights = buildHighlights(sum);
   const teamALabel = match.players.find(p=>p.team==="A")?.club_name || "自チーム";
   const teamBLabel = match.players.find(p=>p.team==="B")?.club_name || "相手チーム";
-  const isFinished = match.status==="finished";
-  const aWin = winnerSideOf(match)==="A";
 
   const detailBox = { background:C.white, border:`1px solid ${C.border}`, borderRadius:12, marginBottom:10, overflow:"hidden" };
   const summaryBtn = { fontSize:12, fontWeight:700, color:C.text, padding:"12px 14px", cursor:"pointer", listStyle:"none", display:"flex", alignItems:"center", gap:6 };
@@ -22694,64 +22692,6 @@ function MatchSummaryPanel({ match, part="all" }) {
 
   return (
     <div style={{ marginBottom:14 }}>
-      {part!=="details" && (<>
-      {/* ①試合サマリー（試合結果／決定率・総得点・決めた数・自分のミス／最多得点） */}
-      <div style={{ ...detailBox, padding:14 }}>
-        <div style={{ fontSize:13, fontWeight:800, marginBottom:12, display:"flex", alignItems:"center", gap:6 }}>
-          📋 試合サマリー
-          <span style={{ marginLeft:"auto", fontSize:9.5, fontWeight:800, color:C.purple, background:"#eef0fe", borderRadius:6, padding:"2px 6px" }}>ペア合計</span>
-        </div>
-
-        {isFinished && (
-          <div style={{ display:"flex", alignItems:"center", justifyContent:"center", gap:10, background:C.gray, borderRadius:10, padding:14, marginBottom:14 }}>
-            <span style={{ fontSize:13, fontWeight:800, padding:"4px 12px", borderRadius:20, color:C.white, background:aWin?C.accent:C.textSec }}>{aWin?"勝利":"敗北"}</span>
-            <span style={{ fontSize:20, fontWeight:900, color:C.text }}>{match.match_score_a} - {match.match_score_b}</span>
-          </div>
-        )}
-
-        {sum.decisionRate!=null && (
-          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8, marginBottom:10 }}>
-            <div style={{ background:C.gray, borderRadius:10, padding:12, textAlign:"center" }}>
-              <div style={{ fontSize:20, fontWeight:900, color:C.navy }}>{sum.decisionRate}%</div>
-              <div style={{ fontSize:10.5, color:C.textSec, marginTop:2 }}>決定率</div>
-            </div>
-            <div style={{ background:C.gray, borderRadius:10, padding:12, textAlign:"center" }}>
-              <div style={{ fontSize:20, fontWeight:900, color:C.navy }}>{sum.totalA}</div>
-              <div style={{ fontSize:10.5, color:C.textSec, marginTop:2 }}>総得点</div>
-            </div>
-            <div style={{ background:C.gray, borderRadius:10, padding:12, textAlign:"center" }}>
-              <div style={{ fontSize:20, fontWeight:900, color:C.navy }}>{sum.attackA}</div>
-              <div style={{ fontSize:10.5, color:C.textSec, marginTop:2 }}>決めた数</div>
-            </div>
-            <div style={{ background:C.gray, borderRadius:10, padding:12, textAlign:"center" }}>
-              <div style={{ fontSize:20, fontWeight:900, color:C.navy }}>{sum.selfMissA}</div>
-              <div style={{ fontSize:10.5, color:C.textSec, marginTop:2 }}>自分達のミス</div>
-            </div>
-          </div>
-        )}
-
-        {sum.topScorer && (
-          <div style={{ background:C.gray, borderRadius:10, padding:12, textAlign:"center" }}>
-            <div style={{ fontSize:15, fontWeight:800, color:C.text }}>{sum.topScorer.player_name}</div>
-            <div style={{ fontSize:10.5, color:C.textSec, marginTop:2 }}>最多得点（{sum.topScorer.winners}点）</div>
-          </div>
-        )}
-
-        {sum.decisionRate!=null && (
-          <div style={{ marginTop:10, background:C.gray, borderRadius:10, padding:"12px 14px" }}>
-            <div style={{ fontSize:10.5, color:C.textSec, fontWeight:700, marginBottom:6 }}>決定率の内訳</div>
-            <div style={{ fontSize:12.5, fontWeight:800, color:C.text, lineHeight:1.7 }}>
-              決めた数 {sum.attackA} ÷（決めた数 {sum.attackA} ＋ 自分達のミス {sum.selfMissA}）＝ {sum.decisionRate}%
-            </div>
-            <div style={{ marginTop:8, fontSize:10.5, color:C.textSec, lineHeight:1.5 }}>
-              ※相手のミスでもらった得点／相手の好プレーで取られた失点は含みません。「決めた数」と「自分達のミス」だけで比べた割合です。
-            </div>
-          </div>
-        )}
-      </div>
-
-      </>)}
-
       {part!=="summary" && (<>
       {/* ②詳細分析（折りたたみ） */}
       <div style={{ fontSize:11, color:C.textSec, fontWeight:700, margin:"14px 2px 6px" }}>▼ 詳細分析</div>
@@ -23244,8 +23184,6 @@ function StatsTab({ match, onDownloadCsv, onShareLine }) {
 
   return (
     <div style={{ padding:14 }}>
-      <MatchSummaryPanel match={match} part="summary" />
-
       {/* チーム比較 */}
       <div style={{ background:C.white,borderRadius:12,border:`1px solid ${C.border}`,padding:14,marginBottom:12 }}>
         <div style={{ display:"flex",justifyContent:"space-between",marginBottom:12 }}>
