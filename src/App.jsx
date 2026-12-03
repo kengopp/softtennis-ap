@@ -29192,15 +29192,17 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
     b.start = p.start; b.moves = p.moves; b.fstart = p.fstart; b.fmoves = p.fmoves; b.draw = p.draw; b.drawStart = p.drawStart; eng.rec = false; eng.dirty = p.dirty;   // ★書いた線・消した所も録画前に戻す
     eng.draw(); rerender();
   };
-  // ★左下のボタン1つ（2026-11-27）：録画が無い＝● 録画／録画中＝■ 録画を終える／録画がある＝▶ 再生・⏸
-  //   新しく録り直すのは「⋯」の「● 新しく録画」か、録画を終えたあとのポップの「録り直す」
+  // ★左下のボタンは2つ（2026-12-03）：● 録画（録画中は ■ 録画を終える）と ▶ 再生・⏸。
+  //   ● はいつでも押せて、押したらすぐ新しい録画（確認・2回押し・メッセージ無し）。保存・削除のあとも続けて録画できる。
+  //   ▶ は出したり消したりしない。録画が無いとき・録画中は薄くして押せないだけ
   const hasRec = b.moves.length > 0;
   const onRec = () => {
     if (eng.rec) { eng.recQuiet = true; eng.toggleRec(); setReview({ secs: recSec, played: false, hidden: false, askDel: false }); return; }
     startRec();
   };
-  const onMain = () => {
-    if (!readOnly && (eng.rec || !hasRec)) { onRec(); return; }
+  const canPlay = hasRec && !(!readOnly && eng.rec);
+  const onPlay = () => {
+    if (!canPlay) return;
     eng.running ? eng.pause() : eng.play();
   };   // ★再生の途中で道具を押したら、いつもの画面に戻る
   const back = () => {
@@ -29316,13 +29318,17 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
       {/* ★下は1列（2026-11-25）：再生・再生バー・速さ・⋯（リセット／セット／録画／番号） */}
       <div style={{ background: tbCourtOf(b).out, flexShrink:0, padding: docked ? "4px 10px 6px" : "6px 10px calc(8px + env(safe-area-inset-bottom,0px))" }}>
         <div style={{ display:"flex", alignItems:"center", gap:8 }}>
-          <button aria-label={!readOnly && eng.rec ? "録画を終える" : !readOnly && !hasRec ? "録画" : eng.running ? "一時停止" : "再生"} onClick={onMain}
-            style={{ width:52, height:42, flexShrink:0, border:"none", borderRadius:10, background: !readOnly && eng.rec ? "#e53935" : C.navy, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", padding:0 }}>
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="#fff">{!readOnly && eng.rec
+          {!readOnly && (
+          <button aria-label={eng.rec ? "録画を終える" : "録画"} onClick={onRec}
+            style={{ width:46, height:42, flexShrink:0, border:"none", borderRadius:10, background: eng.rec ? "#e53935" : C.navy, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor:"pointer", padding:0 }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="#fff">{eng.rec
               ? <rect x="6" y="6" width="12" height="12" rx="2" />
-              : !readOnly && !hasRec
-              ? <circle cx="12" cy="12" r="7" fill="#ff5a52" />
-              : eng.running
+              : <circle cx="12" cy="12" r="7" fill="#ff5a52" />}</svg>
+          </button>
+          )}
+          <button aria-label={eng.running ? "一時停止" : "再生"} onClick={onPlay} disabled={!canPlay}
+            style={{ width:46, height:42, flexShrink:0, border:"none", borderRadius:10, background:C.navy, color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", cursor: canPlay ? "pointer" : "default", padding:0, opacity: canPlay ? 1 : .35 }}>
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="#fff">{eng.running && canPlay
               ? <g><rect x="5" y="4" width="5" height="16" rx="1.2" /><rect x="14" y="4" width="5" height="16" rx="1.2" /></g>
               : <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z" />}</svg>
           </button>
@@ -29462,7 +29468,6 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
                 ? row("save", "💾 作戦を保存", "名前を付けて「保存した作戦」に入れる", () => setSheet({ type:"save", value:b.title, shared: !!b.shared }), { bg:"#e8f5ec", color:"#1f7a45" })
                 : row("save", "✓ 保存済み", "何か変えると、また保存できます", () => {}, { disabled: true })}
               {mine && row("share", "📤 共有する", "チームに共有・相手を選んで送る・画像で送る", () => setSheet(canSave ? { type:"shareAsk" } : { type:"share" }))}
-              {hasRec && !eng.rec && row("newrec", "● 新しく録画", "今の並びから録り直す（前の録画と入れかわります。「戻す」で元に戻せます）", () => { setSheet(null); startRec(); })}
               {row("def", "↺ リセット", "選手とボールを最初の並び（セットした並び）に戻す", () => { setSheet(null); eng.toDefault(); })}
               {row("set", b.setPos ? "📍 セット済（もう一度で置き直す）" : "📍 セット", "今の並びを、リセットで戻る並びにする", () => { setSheet(null); eng.setHere(); }, { disabled: eng.rec })}
             </>;
