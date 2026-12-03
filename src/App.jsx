@@ -29046,6 +29046,126 @@ function TBSwitch({ label, on, onClick }) {
   );
 }
 
+// ---------- 動画で送る（2026-12-03） ----------
+// ★録画した動きを最初から自動で再生して、それを動画ファイルにする（スマホの共有からLINEなどで送る）。
+//   最初は0.5秒止まった並び、最後は1.2秒最後の並びを見せる。速さは下の段で選んだ速さ
+const TB_VIDEO_TYPES = ["video/mp4;codecs=avc1.42E01E", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+function tbVideoType() {
+  try {
+    if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
+    for (const t of TB_VIDEO_TYPES) { if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t; }
+  } catch (_) {}
+  return null;
+}
+function tbVideoSpeed() {
+  const dv = tbLoadDev(); if (TB_SPEEDS.includes(dv.speed)) return dv.speed;
+  const df = tbLoadDefaults(); if (df && TB_SPEEDS.includes(df.speed)) return df.speed;
+  return 1;
+}
+function tbMakeVideo(board, cv, { speed = 1, pieceK = 1, ballK = 1, job, onProgress }) {
+  return new Promise((resolve, reject) => {
+    const type = tbVideoType(); if (!type) { reject(new Error("unsupported")); return; }
+    const e = new TBEngine(); e.b = tbClone(board); e.readOnly = true; e.pieceK = pieceK; e.ballK = ballK;
+    // スマホの画面と同じくらいの大きさ（横360）で描いて、2倍のきめ細かさで動画にする
+    const W = 360, K = 2;
+    e.mx = TB_MX; e.my = TB_MY; e.scale = W / TB_VW; e.CW = W; e.CH = TB_VH * e.scale;
+    cv.width = Math.round(e.CW * K / 2) * 2; cv.height = Math.round(e.CH * K / 2) * 2;   // 動画は縦横とも偶数
+    e.canvas = cv; e.ctx = cv.getContext("2d"); e.ctx.setTransform(cv.width / e.CW, 0, 0, cv.height / e.CH, 0, 0);
+    const total = e.total(), sp = speed || 1, head = 0.5, tail = 1.2;
+    const secs = head + total / sp + tail;
+    const frame = el => { e.playing = true; e.playT = el < head ? 0 : Math.min(total - 0.001, (el - head) * sp); e.draw(); };
+    frame(0);
+    let stream = null, rec = null, iv = 0, done = false;
+    const chunks = [];
+    const cleanup = () => { clearInterval(iv); try { stream && stream.getTracks().forEach(t => t.stop()); } catch (_) {} };
+    const fail = err => { if (done) return; done = true; cleanup(); reject(err); };
+    try { stream = cv.captureStream(30); rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 2500000 }); }
+    catch (err) { fail(err); return; }
+    rec.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    rec.onerror = ev => fail((ev && ev.error) || new Error("rec"));
+    rec.onstop = () => {
+      if (done) return; done = true; cleanup();
+      if (job.cancelled) { reject(new Error("cancel")); return; }
+      const blob = new Blob(chunks, { type: type.split(";")[0] });
+      if (!blob.size) { reject(new Error("empty")); return; }
+      resolve({ blob, ext: type.indexOf("mp4") >= 0 ? "mp4" : "webm", secs });
+    };
+    rec.start(500);
+    const t0 = performance.now();
+    iv = setInterval(() => {
+      const el = (performance.now() - t0) / 1000;
+      if (job.cancelled || el >= secs) {
+        clearInterval(iv); frame(secs);
+        try { rec.state !== "inactive" ? rec.stop() : fail(new Error("stopped")); } catch (err) { fail(err); }
+        return;
+      }
+      frame(el); onProgress && onProgress(el, secs);
+    }, 33);
+  });
+}
+function TBVideoShare({ board, onClose }) {
+  const cvRef = useRef(null);
+  const [st, setSt] = useState({ phase:"make", el:0, secs:0 });   // make → done（blob）／err（msg）
+  const [msg, setMsg] = useState("");
+  const jobRef = useRef(null);
+  const name = (board.title || "作戦").replace(/[\\/:*?"<>|]/g, "_");
+  useEffect(() => {
+    const job = { cancelled: false }; jobRef.current = job;
+    const dev = tbLoadDev();
+    tbMakeVideo(board, cvRef.current, { speed: tbVideoSpeed(), pieceK: tbSizeK(dev.pieceSize), ballK: tbSizeK(dev.ballSize), job,
+      onProgress: (el, secs) => setSt(s => (s.phase === "make" ? { ...s, el, secs } : s)) })
+      .then(r => { if (!job.cancelled) setSt({ phase:"done", ...r }); })
+      .catch(err => { if (!job.cancelled) setSt({ phase:"err", msg: err && err.message === "unsupported"
+        ? "このスマホ（ブラウザ）では動画を作れません。作戦ボードの「画像で送る」をお使いください"
+        : "動画を作れませんでした。もう一度お試しください" }); });
+    return () => { job.cancelled = true; };
+  }, []);
+  const fileOf = () => new File([st.blob], `${name}.${st.ext}`, { type: st.blob.type });
+  const saveFile = () => {
+    const url = URL.createObjectURL(st.blob), a = document.createElement("a");
+    a.href = url; a.download = `${name}.${st.ext}`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 8000);
+    setMsg("動画を保存しました。LINEなどから送ってください");
+  };
+  const send = async () => {
+    const file = fileOf();
+    try {
+      if (navigator.canShare && navigator.canShare({ files:[file] })) { await navigator.share({ files:[file] }); return; }   // ★LINEで文字の方が選ばれないよう、動画だけを渡す
+    } catch (e) { if (e && e.name === "AbortError") return; }
+    saveFile();   // 共有できない端末は、動画を保存
+  };
+  const btn = (label, onClick, st2 = {}) => (
+    <button onClick={onClick} style={{ width:"100%", border:`1px solid ${C.border}`, background:C.white, color:C.navy, borderRadius:10, padding:"12px 8px", fontSize:15, fontWeight:800, cursor:"pointer", marginTop:8, ...st2 }}>{label}</button>
+  );
+  const secs = st.secs || 0;
+  return (
+    <div style={{ position:"fixed", inset:0, zIndex:900, background:"rgba(0,0,0,.55)", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", padding:"calc(10px + env(safe-area-inset-top,0px)) 12px calc(10px + env(safe-area-inset-bottom,0px))", boxSizing:"border-box" }}>
+      <canvas ref={cvRef} style={{ display: st.phase === "err" ? "none" : "block", maxWidth:"100%", maxHeight: st.phase === "done" ? "38vh" : "62vh", width:"auto", height:"auto", borderRadius:10, flexShrink:1, minHeight:0 }} />
+      <div style={{ background:C.white, borderRadius:14, padding:14, width:"100%", maxWidth:380, marginTop:10, boxSizing:"border-box", flexShrink:0 }}>
+        {st.phase === "make" && <>
+          <div style={{ fontSize:16, fontWeight:800, color:C.navy }}>🎬 動画を作っています</div>
+          <div style={{ height:8, borderRadius:4, background:"#e4e8ef", overflow:"hidden", margin:"10px 0 4px" }}>
+            <div style={{ height:"100%", width: secs ? `${Math.min(100, st.el / secs * 100)}%` : "0%", background:C.navy }} />
+          </div>
+          <div style={{ fontSize:12, color:C.textSec, textAlign:"right" }}>{Math.min(Math.ceil(secs), Math.floor(st.el))}秒 / {Math.ceil(secs)}秒</div>
+          {btn("やめる", () => { if (jobRef.current) jobRef.current.cancelled = true; onClose(); })}
+        </>}
+        {st.phase === "done" && <>
+          <div style={{ fontSize:16, fontWeight:800, color:C.navy }}>動画ができました</div>
+          <div style={{ fontSize:12.5, color:C.textSec, marginTop:2 }}>{name}.{st.ext}（{Math.round(st.secs)}秒）</div>
+          {btn("📤 LINEなどで送る", send, { background:"#06c755", borderColor:"#06c755", color:"#fff" })}
+          {btn("💾 スマホに保存", saveFile)}
+          {btn("閉じる", onClose, { background:"#f0f0f0", borderColor:"#f0f0f0", color:C.text })}
+          {msg && <div style={{ fontSize:12.5, color:"#1f7a45", marginTop:8, textAlign:"center" }}>{msg}</div>}
+        </>}
+        {st.phase === "err" && <>
+          <div style={{ fontSize:15, fontWeight:800, color:C.navy, lineHeight:1.6 }}>{st.msg}</div>
+          {btn("閉じる", onClose, { background:"#f0f0f0", borderColor:"#f0f0f0", color:C.text })}
+        </>}
+      </div>
+    </div>
+  );
+}
+
 // ---------- ボード画面 ----------
 function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, dockTop, onSend }) {
   // ★戦略の画面の中に置くとき（dockTop あり）：ふだんは上のタブと下のメニューが見えたまま。⛶ で画面いっぱい、もう一度で元に戻す
@@ -29067,6 +29187,7 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
   const showToast = useCallback(m => { setToastMsg(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToastMsg(""), 2400); }, []);
   const [sheet, setSheet] = useState(null);   // { type:"name"|"save"|"settings", ... }
   const [saving, setSaving] = useState(false);
+  const [video, setVideo] = useState(null);   // ★動画で送る（作っている作戦）
   const backAsk = useRef(false);
   const savedOnce = useRef(false);   // ★新しい作戦を一度保存したか（保存したら、何か変えるまで「保存済み」にする）
   const mine = !board.owner_id || board.owner_id === ctx.userId;
@@ -29404,6 +29525,7 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
           </div>
         </div>
       )}
+      {video && <TBVideoShare board={video} onClose={() => setVideo(null)} />}
       {/* ★共有（2026-11-26）：チームに共有／相手を選んで送る／画像で送る。保存していないときは先に保存 */}
       {sheet && sheet.type === "shareAsk" && (
         <TBSheet onBg={() => setSheet(null)}>
@@ -29435,6 +29557,7 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
                 else { b.shared = was; showToast("変更できませんでした。もう一度お試しください"); }
               })}
               {onSend && row("send", "👤 相手を選んで送る", "相手のホームの「お知らせ」に届きます", () => { setSheet(null); onSend(b); })}
+              {row("video", "🎬 動画で送る（LINEなど）", b.moves.length ? "録画した動きを動画にして、LINEなどで送る" : "録画が無いので、画像で送ってください", () => { leave(); setSheet(null); setVideo(tbClone(b)); }, !b.moves.length)}
               {row("img", "🖼 画像で送る（LINEなど）", "今のコートの絵を、スマホの共有からLINEなどで送る", async () => {
                 const cv = canvasRef.current; if (!cv) return;
                 const name = (b.title || "作戦").replace(/[\\/:*?"<>|]/g, "_") + ".png";
@@ -29467,7 +29590,7 @@ function TacticBoardScreen({ board, isNew, ctx, readOnly, onClose, backLabel, do
               {canSave
                 ? row("save", "💾 作戦を保存", "名前を付けて「保存した作戦」に入れる", () => setSheet({ type:"save", value:b.title, shared: !!b.shared }), { bg:"#e8f5ec", color:"#1f7a45" })
                 : row("save", "✓ 保存済み", "何か変えると、また保存できます", () => {}, { disabled: true })}
-              {mine && row("share", "📤 共有する", "チームに共有・相手を選んで送る・画像で送る", () => setSheet(canSave ? { type:"shareAsk" } : { type:"share" }))}
+              {mine && row("share", "📤 共有する", "チームに共有・相手を選んで送る・動画や画像で送る", () => setSheet(canSave ? { type:"shareAsk" } : { type:"share" }))}
               {row("def", "↺ リセット", "選手とボールを最初の並び（セットした並び）に戻す", () => { setSheet(null); eng.toDefault(); })}
               {row("set", b.setPos ? "📍 セット済（もう一度で置き直す）" : "📍 セット", "今の並びを、リセットで戻る並びにする", () => { setSheet(null); eng.setHere(); }, { disabled: eng.rec })}
             </>;
@@ -29733,6 +29856,7 @@ function TacticsPanel({ ctx, isViewer }) {
   const [menu, setMenu] = useState(null);       // board
   const [confirmDel, setConfirmDel] = useState(false);
   const [rename, setRename] = useState(null);   // { board, value }
+  const [video, setVideo] = useState(null);     // ★動画で送る（作っている作戦）
   const [sendTo, setSendTo] = useState(null);   // ★送る相手を選ぶ画面 { board, pick:Set, targets:null|{family,members}|"err", q, sending }
   const [toast, setToastMsg] = useState("");
   const toastTimer = useRef(null);
@@ -29856,11 +29980,16 @@ function TacticsPanel({ ctx, isViewer }) {
             <><span>👤</span><span>相手を選んで送る
               <span style={{ display:"block", fontSize:11.5, fontWeight:600, color:C.textSec, marginTop:2 }}>選んだ人に、この作戦が届きます（家族など）</span></span></>,
             () => openSend(menu))}
+          {(() => { const ok = !!(menu.moves && menu.moves.length); return menuBtn(
+            <><span style={{ opacity: ok ? 1 : .4 }}>🎬</span><span style={{ opacity: ok ? 1 : .4 }}>動画で送る（LINEなど）
+              <span style={{ display:"block", fontSize:11.5, fontWeight:600, color:C.textSec, marginTop:2 }}>{ok ? "動きを動画にして、LINEなどで送る" : "録画が無いので、動画にできません"}</span></span></>,
+            () => { if (!ok) return; setMenu(null); setVideo(menu); }); })()}
           {menuBtn("📄 コピーする", () => copy(menu))}
           {mineOf(menu) && menuBtn(confirmDel ? "もう一度押すと削除します" : "🗑 削除する", () => del(menu), true, confirmDel)}
           <button style={{ ...S.btn(C.white), color:C.navy, border:`1px solid ${C.border}`, marginTop:8 }} onClick={() => setMenu(null)}>キャンセル</button>
         </TBSheet>
       )}
+      {video && <TBVideoShare board={video} onClose={() => setVideo(null)} />}
       {/* ★送る相手を選ぶ：上の説明と下のボタンは固定し、間のメンバー一覧だけをスクロール */}
       {sendTo && (() => {
         const t = sendTo.targets;
