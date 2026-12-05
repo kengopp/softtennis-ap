@@ -174,6 +174,13 @@ const C = {
   serve:   "#fbbf24",
 };
 
+// ★コート番号の表示用。数字だけ（「3」「３」）で入力された場合は「3コート」と表示する。
+//   すでに「3コート」「センター」などの文字が入っている場合はそのまま表示する。
+function courtLabel(c) {
+  const t = String(c ?? "").trim();
+  return /^[0-9０-９]+$/.test(t) ? t + "コート" : t;
+}
+
 // ============================================================
 // データ層（Supabase接続）
 // ============================================================
@@ -7805,8 +7812,17 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
             <div key={m.id} style={{ ...S.card, marginBottom:10, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
               <div style={{ height:4, background:borderColor }}/>
               <div style={{ padding:"10px 14px", cursor:m.is_simple_draw_result?"default":"pointer" }} onClick={()=>{ if (!m.is_simple_draw_result) onOpenMatch(m.id); }}>
-                <div style={{ fontSize:13, color:C.textSec, marginBottom:6, display:"flex", alignItems:"center", gap:6 }}>
-                  <span>{fmtDate(m.match_date)}{m.round && <> · <span style={{ fontSize:16, fontWeight:800, color:C.navy }}>{m.round}</span></>}</span>{m.match_number ? `(${m.match_number}試合目)` : ""}{m.court_number ? `(${m.court_number})` : ""}
+                <div style={{ fontSize:13, color:C.textSec, marginBottom:6, display:"flex", alignItems:"flex-start", gap:6 }}>
+                  {/* ★何試合目・コートは「予選リーグ」などの下の段に小さな札で表示する（どちらも無ければ1段のまま） */}
+                  <div style={{ minWidth:0 }}>
+                    <span>{fmtDate(m.match_date)}{m.round && <> · <span style={{ fontSize:16, fontWeight:800, color:C.navy }}>{m.round}</span></>}</span>
+                    {(m.match_number || m.court_number) && (
+                      <div style={{ display:"flex", flexWrap:"wrap", gap:5, marginTop:3 }}>
+                        {m.match_number && <span style={{ fontSize:12, fontWeight:700, color:C.navyMid, background:"#eef2f8", borderRadius:6, padding:"1px 8px" }}>{m.match_number}試合目</span>}
+                        {m.court_number && <span style={{ fontSize:12, fontWeight:700, color:C.navyMid, background:"#eef2f8", borderRadius:6, padding:"1px 8px" }}>{courtLabel(m.court_number)}</span>}
+                      </div>
+                    )}
+                  </div>
                   {m.is_simple_draw_result && <span style={{ fontSize:8.5, fontWeight:700, padding:"2px 7px", borderRadius:99, background:"#f1efff", color:C.purple, border:"1px solid "+C.purple }}>簡易記録</span>}
                   {aiAnalyzedMatchIds.has(m.id) && <span style={{ fontSize:8.5, fontWeight:700, padding:"2px 7px", borderRadius:99, background:"#eef0ff", color:C.purple, border:"1px solid #dcdffc" }}>🤖 AI</span>}
                   <span style={{
@@ -21083,7 +21099,7 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
           <div style={{ textAlign:"center", flex:1, minWidth:0, padding:"0 6px" }}>
             {match.tournament_name&&<div style={{ fontSize:11,color:"rgba(255,255,255,0.8)",fontWeight:700,overflowWrap:"break-word" }}>{match.tournament_name}{match.round?` · ${match.round}`:""}</div>}
             {/* ★記録画面では日付・会場は表示しない（スコア表示を広く使うため）。日付・会場は✏️（試合情報）で確認できる */}
-            <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.6)" }}>{match.court_number?`${match.court_number} · `:""}{match.game_format}Gマッチ</div>
+            <div style={{ fontSize:10.5,color:"rgba(255,255,255,0.6)" }}>{match.court_number?`${courtLabel(match.court_number)} · `:""}{match.game_format}Gマッチ</div>
             {!viewOnly && (match.status==="active" || match.status==="waiting" || match.status==="scheduled") && (
               <div style={{ marginTop:3, display:"inline-flex", alignItems:"center", gap:4, fontSize:9.5, fontWeight:700, borderRadius:99, padding:"1px 8px",
                 background: syncStatus==="synced" ? "rgba(46,204,113,0.2)" : syncStatus==="error" ? "rgba(255,255,255,0.15)" : "rgba(249,115,22,0.2)",
