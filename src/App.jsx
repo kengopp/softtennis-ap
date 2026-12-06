@@ -7857,12 +7857,6 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
           <div style={{ margin:"0 14px 10px" }}>
             <div style={{ display:"flex", alignItems:"center", gap:8 }}>
               <div style={{ flex:1, fontSize:12, color:C.textSec }}>{manualOrder ? "自分で並べた順" : "回戦が新しい順"}</div>
-              {manualOrder && (
-                <button
-                  style={{ border:"none", background:"none", color:C.red, textDecoration:"underline", fontSize:12, fontWeight:700, cursor:"pointer", padding:4 }}
-                  onClick={()=>{ if (window.confirm("自分で並べた順をやめて、元の順（回戦が新しい順）に戻しますか？")) saveManualOrder(null); }}
-                >元の順に戻す</button>
-              )}
               <button
                 style={{ border:`1px solid ${reorderMode?C.accent:C.border}`, background:reorderMode?C.accent:"#fff", color:reorderMode?"#fff":C.navy, borderRadius:99, padding:"7px 14px", fontSize:13, fontWeight:800, cursor:"pointer", whiteSpace:"nowrap" }}
                 onClick={()=>setReorderMode(v=>!v)}
