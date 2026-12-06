@@ -443,7 +443,30 @@ const looksNaturallyFinished = (m) => {
 // ★成績・分析で「終わった試合」として数えるか。
 //   「途中終了」で保存されていても、スコアが先取ゲーム数に達していれば（押し間違いなど）、
 //   団体戦の画面と同じく「終了」とみなして数える。本当に途中で打ち切った試合（1-1など）は数えない。
-const countsAsFinished = (m) => !!m && (m.status === "finished" || (m.status === "abandoned" && looksNaturallyFinished(m)));
+// ★自チーム以外どうしの試合（例：大会で他校同士の対戦を記録したもの）は、勝敗の集計から外す。
+//   自チーム名は App 起動時に読み込んだ学校名を使う（端末にも覚えておき、次回起動直後から使えるようにする）。
+//   所属が入っていない試合は判断できないため、今までどおり集計に含める。
+let ownSchoolForStats = (() => { try { return localStorage.getItem("ownSchoolForStatsV1") || null; } catch (e) { return null; } })();
+function setOwnSchoolForStats(name) {
+  ownSchoolForStats = name ? String(name).trim() : null;
+  try { ownSchoolForStats ? localStorage.setItem("ownSchoolForStatsV1", ownSchoolForStats) : localStorage.removeItem("ownSchoolForStatsV1"); } catch (e) {}
+}
+// 「東福岡」と「東福岡高校」のような書き方の違いは同じ学校として扱う
+const normClubName = (s) => String(s || "").replace(/[\s　]/g, "").replace(/(高等学校|高校)$/, "");
+function isOwnClubName(club, my) {
+  const c = normClubName(club), m = normClubName(my);
+  if (!c || !m) return false;
+  return c === m || (m.length >= 2 && c.startsWith(m)) || (c.length >= 2 && m.startsWith(c));
+}
+function isOtherTeamsMatch(m, my) {
+  const own = my || ownSchoolForStats;
+  if (!m || !own) return false;
+  const clubs = (side) => (m.players || []).filter(p => p.team === side).map(p => p.club_name).filter(Boolean);
+  const a = clubs("A"), b = clubs("B");
+  if (a.length === 0 || b.length === 0) return false;
+  return !a.some(c => isOwnClubName(c, own)) && !b.some(c => isOwnClubName(c, own));
+}
+const countsAsFinished = (m) => !!m && !isOtherTeamsMatch(m) && (m.status === "finished" || (m.status === "abandoned" && looksNaturallyFinished(m)));
 // ★以前は「終了・途中終了・中断」以外をすべて「進行中」と表示していたため、
 //   まだ始まっていない予定（scheduled）や待機中（waiting）の試合まで「進行中」と出てしまっていた。
 //   試合一覧では「予定」と出るのに戦績画面では「進行中」と出る、という食い違いの原因。
@@ -7205,6 +7228,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
     individualMatches.forEach(m => {
       // ★同校対決ではB側も自チームのペアなので、両側とも候補に入れる
       const mine = ["A","B"].filter(t => (m.players || []).some(p => p.team === t && p.club_name && mySchoolName && p.club_name.trim() === mySchoolName.trim()));
+      if (mine.length === 0 && isOtherTeamsMatch(m, mySchoolName)) return; // ★自チーム以外どうしの試合は候補にしない
       const sides = mine.length > 0 ? mine : [mySideOf(m, mySchoolName)];
       sides.forEach(side => {
         const names = (m.players || []).filter(p => p.team === side).sort((a,b)=>(a.order_num??0)-(b.order_num??0)).map(p => p.player_name).filter(Boolean).join("/");
@@ -7279,6 +7303,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
         (bIsMine && !pairLossMap[pairNameOfSide(m, "B")]);
       if (!stillUndefeated) return false;
     } else if (individualResultFilter === "win" || individualResultFilter === "lose") {
+      if (isOtherTeamsMatch(m, mySchoolName)) return false; // ★自チーム以外どうしの試合は勝ち残り・敗退の対象外
       // ★特定の回戦（準決勝など）を選んでいるときは、その回戦の試合自体の勝敗で絞り込む。
       //   「勝ち残りのみ」＝その回戦で勝ったペア、「敗退ペアのみ」＝その回戦で負けたペア。
       //   （合わせると、その回戦で自チームが戦った試合の全件になる）
@@ -7356,11 +7381,51 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
     return String(b.match_date || "").localeCompare(String(a.match_date || ""));
   });
 
-  const sortedIndividualMatches = [...displayIndividualMatches].sort((a, b) => {
+  const defaultIndividualSort = (a, b) => {
     const ra = roundSortRank(a.round), rb = roundSortRank(b.round);
     if (ra !== rb) return rb - ra; // 回戦が新しい方を上に
     return myEntryNoOf(a) - myEntryNoOf(b); // ペア番号が若い方を上に
+  };
+
+  // ★個人戦の一覧を自分で並べ替えられるようにする。並べた順番は「この大会・このスマホ」に保存（localStorage）。
+  //   並べ替えた後に作られた試合（順番に入っていない試合）は一番上に出す。
+  const matchOrderKey = "matchOrderV1:" + tournament.id;
+  const [manualOrder, setManualOrder] = useState(() => {
+    try { const v = JSON.parse(localStorage.getItem("matchOrderV1:" + tournament.id) || "null"); return Array.isArray(v) ? v : null; } catch (e) { return null; }
   });
+  const [reorderMode, setReorderMode] = useState(false);
+  // 別の大会を開いたときは、その大会の並び順を読み込み直す
+  const orderLoadedForRef = useRef(tournament.id);
+  useEffect(() => {
+    if (orderLoadedForRef.current === tournament.id) return;
+    orderLoadedForRef.current = tournament.id;
+    setReorderMode(false);
+    try { const v = JSON.parse(localStorage.getItem(matchOrderKey) || "null"); setManualOrder(Array.isArray(v) ? v : null); } catch (e) { setManualOrder(null); }
+  }, [tournament.id]);
+  const saveManualOrder = (ids) => {
+    setManualOrder(ids);
+    try { ids ? localStorage.setItem(matchOrderKey, JSON.stringify(ids)) : localStorage.removeItem(matchOrderKey); } catch (e) {}
+  };
+  const applyManualOrder = (list) => {
+    const sorted = [...list].sort(defaultIndividualSort);
+    if (!manualOrder || manualOrder.length === 0) return sorted;
+    const pos = new Map(manualOrder.map((id, i) => [id, i]));
+    const fresh = sorted.filter(m => !pos.has(m.id));
+    const known = sorted.filter(m => pos.has(m.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id));
+    return [...fresh, ...known];
+  };
+  const sortedIndividualMatches = applyManualOrder(displayIndividualMatches);
+  // 表示中の i 番目の試合を、表示中の j 番目の位置へ動かす（絞り込み中でも、全体の順番の中で入れ替える）
+  const moveIndividualMatch = (i, j) => {
+    const shown = sortedIndividualMatches;
+    if (j < 0 || j >= shown.length || i === j) return;
+    const full = applyManualOrder(individualMatches).map(m => m.id);
+    const movingId = shown[i].id, targetId = shown[j].id;
+    const rest = full.filter(id => id !== movingId);
+    const t = rest.indexOf(targetId);
+    rest.splice(j > i ? t + 1 : t, 0, movingId);
+    saveManualOrder(rest);
+  };
 
   // ★大会に入った直後、選択中のタブ（前回訪れた大会で使っていたタブが引き継がれる）に
   //   この大会の記録が1件もない場合は、記録がある方のタブへ自動で切り替える。
@@ -7787,12 +7852,36 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
 
         {!loading && seg==="individual" && (drawSummary[seg]===0 || drawViewMode==="list") && individualMatches.length===0 && <div style={{ textAlign:"center",color:C.textSec,marginTop:60 }}><div style={{ fontSize:40,marginBottom:12 }}>🎾</div>この大会の個人戦記録がありません</div>}
         {!loading && seg==="individual" && (drawSummary[seg]===0 || drawViewMode==="list") && individualMatches.length>0 && displayIndividualMatches.length===0 && <div style={{ textAlign:"center",color:C.textSec,marginTop:40,fontSize:12 }}>条件に一致する試合がありません</div>}
-        {!loading && seg==="individual" && (drawSummary[seg]===0 || drawViewMode==="list") && sortedIndividualMatches.map(m => {
+        {/* ★並べ替えの切り替え（並べた順番はこの大会・このスマホに保存） */}
+        {!loading && seg==="individual" && (drawSummary[seg]===0 || drawViewMode==="list") && sortedIndividualMatches.length>1 && (
+          <div style={{ margin:"0 14px 10px" }}>
+            <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+              <div style={{ flex:1, fontSize:12, color:C.textSec }}>{manualOrder ? "自分で並べた順" : "回戦が新しい順"}</div>
+              {manualOrder && (
+                <button
+                  style={{ border:"none", background:"none", color:C.red, textDecoration:"underline", fontSize:12, fontWeight:700, cursor:"pointer", padding:4 }}
+                  onClick={()=>{ if (window.confirm("自分で並べた順をやめて、元の順（回戦が新しい順）に戻しますか？")) saveManualOrder(null); }}
+                >元の順に戻す</button>
+              )}
+              <button
+                style={{ border:`1px solid ${reorderMode?C.accent:C.border}`, background:reorderMode?C.accent:"#fff", color:reorderMode?"#fff":C.navy, borderRadius:99, padding:"7px 14px", fontSize:13, fontWeight:800, cursor:"pointer", whiteSpace:"nowrap" }}
+                onClick={()=>setReorderMode(v=>!v)}
+              >{reorderMode ? "完了" : "↕ 並べ替え"}</button>
+            </div>
+            {reorderMode && (
+              <div style={{ fontSize:11.5, color:C.textSec, lineHeight:1.6, background:"#fff", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 10px", marginTop:8 }}>
+                ▲▼で1つずつ、⤒で一番上に移動します。並べた順番は<b>この大会・このスマホ</b>に保存されます。新しく作った試合は一番上に入ります。
+              </div>
+            )}
+          </div>
+        )}
+        {!loading && seg==="individual" && (drawSummary[seg]===0 || drawViewMode==="list") && sortedIndividualMatches.map((m, idx) => {
           const mySide = mySideOf(m, mySchoolName);
           const myScore = mySide==="B" ? m.match_score_b : m.match_score_a;
           const oppScore = mySide==="B" ? m.match_score_a : m.match_score_b;
-          const myWin = m.status==="finished" && winnerSideOf(m)===mySide;
-          const oppWin = m.status==="finished" && winnerSideOf(m)!==null && winnerSideOf(m)!==mySide;
+          const isOtherMatch = isOtherTeamsMatch(m, mySchoolName); // ★自チーム以外どうしの試合は勝ち負けの色を付けない
+          const myWin = !isOtherMatch && m.status==="finished" && winnerSideOf(m)===mySide;
+          const oppWin = !isOtherMatch && m.status==="finished" && winnerSideOf(m)!==null && winnerSideOf(m)!==mySide;
           const aPlayers = m.players.filter(p=>p.team==="A").sort((a,b)=>a.order_num-b.order_num);
           const bPlayers = m.players.filter(p=>p.team==="B").sort((a,b)=>a.order_num-b.order_num);
           const myPlayers = mySide==="B" ? bPlayers : aPlayers;
@@ -7809,9 +7898,9 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
           const oppEntryNo = oppPlayers[0]?.entry_no || "";
           const borderColor = m.status==="active" ? C.live : m.status==="waiting" ? C.waitBar : m.status==="scheduled" ? C.accent : m.status==="abandoned" ? C.textSec : m.status==="suspended" ? C.textSec : myWin ? C.teamA : oppWin ? C.teamB : C.border;
           return (
-            <div key={m.id} style={{ ...S.card, marginBottom:10, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
+            <div key={m.id} style={{ ...S.card, marginBottom:10, boxShadow:reorderMode?"none":"0 1px 4px rgba(0,0,0,0.08)", border:reorderMode?"2px dashed #b9c3d3":S.card.border }}>
               <div style={{ height:4, background:borderColor }}/>
-              <div style={{ padding:"10px 14px", cursor:m.is_simple_draw_result?"default":"pointer" }} onClick={()=>{ if (!m.is_simple_draw_result) onOpenMatch(m.id); }}>
+              <div style={{ padding:"10px 14px", cursor:(reorderMode||m.is_simple_draw_result)?"default":"pointer" }} onClick={()=>{ if (!reorderMode && !m.is_simple_draw_result) onOpenMatch(m.id); }}>
                 <div style={{ fontSize:13, color:C.textSec, marginBottom:6, display:"flex", alignItems:"flex-start", gap:6 }}>
                   {/* ★何試合目・コートは「予選リーグ」などの下の段に小さな札で表示する（どちらも無ければ1段のまま） */}
                   <div style={{ minWidth:0 }}>
@@ -7824,6 +7913,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
                     )}
                   </div>
                   {m.is_simple_draw_result && <span style={{ fontSize:8.5, fontWeight:700, padding:"2px 7px", borderRadius:99, background:"#f1efff", color:C.purple, border:"1px solid "+C.purple }}>簡易記録</span>}
+                  {isOtherMatch && <span style={{ fontSize:10, fontWeight:700, padding:"2px 7px", borderRadius:99, background:C.gray, color:C.textSec, border:"1px solid "+C.border, whiteSpace:"nowrap", alignSelf:"center" }}>勝敗対象外</span>}
                   {aiAnalyzedMatchIds.has(m.id) && <span style={{ fontSize:8.5, fontWeight:700, padding:"2px 7px", borderRadius:99, background:"#eef0ff", color:C.purple, border:"1px solid #dcdffc" }}>🤖 AI</span>}
                   <span style={{
                     marginLeft:"auto", fontSize:12.5, fontWeight:700, borderRadius:99, padding:"2px 10px", whiteSpace:"nowrap",
@@ -7838,7 +7928,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
                   <div style={{ flex:1 }}>
                     {/* ★名前が長くて折り返すときは、2行目を出場番号の右からそろえる（番号の下に文字を回り込ませない）。
                          1人の名前は途中で切らず、「/」の位置で次の行に送る。 */}
-                    <div style={{ display:"flex", alignItems:"flex-start", fontSize:15.5, fontWeight:myWin?800:600, color:C.teamA, lineHeight:1.45 }}>
+                    <div style={{ display:"flex", alignItems:"flex-start", fontSize:15.5, fontWeight:myWin?800:600, color:isOtherMatch?C.text:C.teamA, lineHeight:1.45 }}>
                       {myEntryNo && <span style={{ flexShrink:0, marginTop:2, fontSize:12.5, fontWeight:800, color:C.textSec, border:`1px solid ${C.border}`, borderRadius:5, padding:"1px 6px", marginRight:6 }}>{myEntryNo}</span>}
                       <div style={{ flex:1, minWidth:0 }}>
                         {myClub && <span style={{ fontSize:15, fontWeight:700, color:"#5a6478", marginRight:6 }}>{myClub}</span>}{renderNoBreakNames(myPlayers.map(p=>p.player_name))}
@@ -7851,10 +7941,22 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
                       </div>
                     </div>
                   </div>
-                  {m.status!=="scheduled" && m.status!=="waiting" && <div style={{ fontSize:26, fontWeight:900, color:myWin?C.teamA:oppWin?C.teamB:C.textSec, minWidth:52, textAlign:"right" }}>{myScore}-{oppScore}</div>}
+                  {!reorderMode && m.status!=="scheduled" && m.status!=="waiting" && <div style={{ fontSize:26, fontWeight:900, color:myWin?C.teamA:oppWin?C.teamB:C.textSec, minWidth:52, textAlign:"right" }}>{myScore}-{oppScore}</div>}
+                  {reorderMode && (
+                    <div style={{ display:"flex", flexDirection:"column", gap:6, marginLeft:8 }} onClick={e=>e.stopPropagation()}>
+                      {[["⤒", 0], ["▲", idx-1], ["▼", idx+1]].map(([label, to]) => {
+                        const disabled = label==="▼" ? idx>=sortedIndividualMatches.length-1 : idx===0;
+                        return (
+                          <button key={label} disabled={disabled} onClick={()=>moveIndividualMatch(idx, to)}
+                            style={{ width:44, height:38, border:`1px solid ${C.border}`, background:C.gray, borderRadius:8, fontSize:16, color:C.navy, cursor:disabled?"default":"pointer", opacity:disabled?0.3:1 }}
+                          >{label}</button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
-              {!m.is_simple_draw_result && (
+              {!reorderMode && !m.is_simple_draw_result && (
                 <div style={{ display:"flex", borderTop:"1px solid "+C.border }}>
                   {/* ★閲覧専用アカウントには削除・コピー（新規作成）は出さない */}
                   {!isViewer && <button style={{ width:52, padding:"10px", background:"#fdecea", color:C.red, border:"none", borderRight:"1px solid "+C.border, fontSize:13.5, fontWeight:700, cursor:"pointer" }} onClick={()=>setConfirmDeleteMatch(m.id)}>🗑</button>}
@@ -31005,6 +31107,7 @@ export default function App() {
       if (cancelled) return;
       const s = schools.find(sc => sc.id === profile.school_id);
       setMySchoolName(s?.name ?? null);
+      setOwnSchoolForStats(s?.name ?? null); // ★勝敗集計で「自チーム以外どうしの試合」を外すために使う
     });
     return () => { cancelled = true; };
   }, [profile?.school_id]);
