@@ -8176,7 +8176,8 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
 //   club_nameが自校名と一致するB側の選手もそれぞれの視点で集計対象に含める。
 //   「前衛」「後衛」は本来ポジション名であり、選手名として誤登録された場合に紛れ込むため除外する。
 // ============================================================
-function aggregateRankingPlayers(dayGroups, mySchoolName) {
+// ★includeOthers=true のときは「他チームも含める」：自チーム以外どうしの試合・他チームの選手も入れる
+function aggregateRankingPlayers(dayGroups, mySchoolName, includeOthers = false) {
   const PLACEHOLDER_NAMES = new Set(["前衛", "後衛"]);
   const playerAgg = {};
   const ensure = (name, date) => {
@@ -8188,14 +8189,21 @@ function aggregateRankingPlayers(dayGroups, mySchoolName) {
     }
     return r;
   };
-  const isMyClub = (clubName) => !!mySchoolName && !!clubName && clubName.trim() === mySchoolName.trim();
+  const isMyClub = (clubName) => isOwnClubName(clubName, mySchoolName || ownSchoolForStats);
   (dayGroups || []).forEach(({ date, matches }) => {
     (matches || []).forEach(m => {
         // ★このB側が自チーム(東福岡)自身かどうか（自チーム同士の対戦のときだけtrueになる）
         const bIsMine = (Array.isArray(m.players) ? m.players : []).some(p => p.team === "B" && isMyClub(p.club_name));
-        const targetTeams = bIsMine ? ["A", "B"] : ["A"];
+        // ★自チーム（東福岡）以外どうしの試合はランキングに入れない
+        if (!includeOthers && isOtherTeamsMatch(m, mySchoolName)) return;
+        const targetTeams = (includeOthers || bIsMine) ? ["A", "B"] : ["A"];
+        // ★所属が入っている選手は、自チームの選手だけを対象にする（クラブ混合ペアの他チームの選手を除く）
+        const ownSchool = mySchoolName || ownSchoolForStats;
+        const clubByName = {};
+        (Array.isArray(m.players) ? m.players : []).forEach(p => { if (p.player_name) clubByName[p.team + "|" + p.player_name] = p.club_name; });
+        const isOwnPlayer = (team, name) => { if (includeOthers) return true; const club = clubByName[team + "|" + name]; return !club || !ownSchool || isOwnClubName(club, ownSchool); };
 
-        const stats = calcPlayerStats(m).filter(s => targetTeams.includes(s.team) && !PLACEHOLDER_NAMES.has(s.player_name));
+        const stats = calcPlayerStats(m).filter(s => targetTeams.includes(s.team) && !PLACEHOLDER_NAMES.has(s.player_name) && isOwnPlayer(s.team, s.player_name));
         const winnerTeam = winnerSideOf(m);
         const isFinished = m.status === "finished";
         const seenThisMatch = new Map(); // player_name -> team（勝敗判定に使うそのチーム）
@@ -8208,17 +8216,19 @@ function aggregateRankingPlayers(dayGroups, mySchoolName) {
           //   calcPlayerStatsに出てこないので数えない
           r.pointMatches++;
           seenThisMatch.set(s.player_name, s.team);
+          if (!r.club && clubByName[s.team + "|" + s.player_name]) r.club = clubByName[s.team + "|" + s.player_name];
         });
         // ★「結果だけ記録」の試合はポイントデータが無くcalcPlayerStatsに出てこないため、
         //   match_players（実際に出場した対象チームの選手）から直接、勝敗の対象に含める
         (Array.isArray(m.players) ? m.players : []).forEach(p => {
-          if (targetTeams.includes(p.team) && p.player_name && !PLACEHOLDER_NAMES.has(p.player_name)) {
+          if (targetTeams.includes(p.team) && p.player_name && !PLACEHOLDER_NAMES.has(p.player_name) && isOwnPlayer(p.team, p.player_name)) {
             if (!seenThisMatch.has(p.player_name)) seenThisMatch.set(p.player_name, p.team);
           }
         });
         if (isFinished) {
           seenThisMatch.forEach((team, name) => {
             const r = ensure(name, date);
+            if (!r.club && clubByName[team + "|" + name]) r.club = clubByName[team + "|" + name];
             r.matches++;
             if (winnerTeam === team) r.wins++; else r.losses++;
           });
@@ -8230,13 +8240,13 @@ function aggregateRankingPlayers(dayGroups, mySchoolName) {
 }
 
 // ★日別選手ランキングのCSV（選手1人1行。複数日のときは日ごとではなく合算し、開始日・終了日の2列で期間を表す）
-function buildRankingCsv(players) {
-  const headers = ["開始日","終了日","選手名","試合数","勝","敗","1stサーブ率(%)","1stサーブ入","サーブ本数","レシーブミス","決めた","ミス","得失点差"];
+function buildRankingCsv(players, withClub = false) {
+  const headers = ["開始日","終了日","選手名", ...(withClub ? ["所属"] : []),"試合数","勝","敗","1stサーブ率(%)","1stサーブ入","サーブ本数","レシーブミス","決めた","ミス","得失点差"];
   const rows = players
     .slice()
     .sort((a, b) => (b.wins - a.wins) || (a.losses - b.losses) || (b.matches - a.matches) || a.name.localeCompare(b.name, "ja"))
     .map(p => [
-      fmtDate(p.firstDate), fmtDate(p.lastDate), p.name,
+      fmtDate(p.firstDate), fmtDate(p.lastDate), p.name, ...(withClub ? [p.club || ""] : []),
       p.matches, p.wins, p.losses,
       p.serveTotal > 0 ? Math.round((p.serveTotal - p.serveFault) / p.serveTotal * 100) : "",
       p.serveTotal - p.serveFault, p.serveTotal, p.receiveMiss,
@@ -8300,7 +8310,8 @@ function buildTournamentWorkbook(ExcelJS, tournament, matchesRaw, mySchoolName) 
   const tName = tournament?.name || "大会";
 
   // ---------- 試合を日付→回戦の順に並べる ----------
-  const matches = (matchesRaw || []).filter(Boolean).slice().sort((a, b) =>
+  // ★自チーム以外どうしの試合は大会分析の出力にも入れない
+  const matches = (matchesRaw || []).filter(Boolean).filter(m => !isOtherTeamsMatch(m, mySchoolName)).slice().sort((a, b) =>
     String(a.match_date || "").localeCompare(String(b.match_date || "")) ||
     (roundProgressRank(a.round) - roundProgressRank(b.round)) ||
     String(a.match_number || "").localeCompare(String(b.match_number || ""), "ja", { numeric:true })
@@ -8750,6 +8761,9 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
       requestAnimationFrame(() => window.scrollTo(0, y));
     }
   }, [expandedMetric]);
+  // ★「東福岡のみ」／「他チームも含める」の切り替え。最後に選んだ方をこのスマホに覚えておく
+  const [includeOthers, setIncludeOthers] = useState(() => { try { return localStorage.getItem("rankingIncludeOthersV1") === "1"; } catch (e) { return false; } });
+  const changeIncludeOthers = (v) => { setIncludeOthers(v); try { localStorage.setItem("rankingIncludeOthersV1", v ? "1" : "0"); } catch (e) {} };
   const [csvSheetOpen, setCsvSheetOpen] = useState(false);     // ★CSV保存の範囲選択シート
   const [csvRange, setCsvRange] = useState("day");             // "day"＝この日だけ ／ "all"＝大会の全日程
   const [csvExporting, setCsvExporting] = useState(false);
@@ -8842,7 +8856,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
   let players = [];
   let computeError = null;
   try {
-    players = aggregateRankingPlayers([{ date: selectedDate, matches: matchesOfDay }], mySchoolName);
+    players = aggregateRankingPlayers([{ date: selectedDate, matches: matchesOfDay }], mySchoolName, includeOthers);
   } catch (e) {
     computeError = e;
   }
@@ -8876,11 +8890,11 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
       }
       if (missing.length) setDetailsByDate(prev => ({ ...prev, ...fetched }));
       const groups = targetDates.map(d => ({ date: d, matches: detailsByDate[d] || fetched[d] || [] }));
-      const list = aggregateRankingPlayers(groups, mySchoolName);
+      const list = aggregateRankingPlayers(groups, mySchoolName, includeOthers);
       if (list.length === 0) { alert("保存できるデータがありません"); return; }
       const safeName = String(tournament.name || "大会").replace(/[\\/:*?"<>|\s]+/g, "_");
       const suffix = range === "all" ? "全日程" : String(selectedDate || "").replace(/-/g, "");
-      downloadTextFile(buildRankingCsv(list), `日別ランキング_${safeName}_${suffix}.csv`);
+      downloadTextFile(buildRankingCsv(list, includeOthers), `日別ランキング_${safeName}_${suffix}.csv`);
       setCsvSheetOpen(false);
     } catch (e) {
       alert("CSVの作成に失敗しました。もう一度お試しください。\n" + (e?.message || e));
@@ -8915,6 +8929,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
     return [{ key, icon, title:`${title}（1試合平均）`, list }];
   }
 
+  const clubOfPlayer = Object.fromEntries(players.map(p => [p.name, p.club || ""]));
   const metrics = [
     { key:"winloss", icon:"🏆", title:"勝敗",
       list: players.filter(p=>p.matches>0).map(p=>({ name:p.name, sub:`${p.matches}試合`, val:`${p.wins}勝${p.losses}敗`, sortVal:p.wins*1000-p.losses })).sort((a,b)=>b.sortVal-a.sortVal) },
@@ -8943,7 +8958,11 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
               <div key={row.name} style={{ display:"flex", alignItems:"center", gap:10, padding:"10px 14px", borderBottom: i<m.list.length-1?`1px solid ${C.border}`:"none" }}>
                 <div style={{ width:26, textAlign:"center", fontSize:15, fontWeight:800, color:i<3?C.navy:C.textSec }}>{i+1}</div>
                 <div style={{ flex:1 }}>
-                  <div style={{ fontSize:16, fontWeight:700 }}>{row.name}</div>
+                  <div style={{ fontSize:16, fontWeight:700 }}>{row.name}{includeOthers && clubOfPlayer[row.name] && (
+                    <span style={{ display:"inline-block", fontSize:10.5, fontWeight:700, borderRadius:5, padding:"1px 6px", marginLeft:6, verticalAlign:"middle",
+                      background:isOwnClubName(clubOfPlayer[row.name], mySchoolName || ownSchoolForStats)?C.accentL:"#eef1f5",
+                      color:isOwnClubName(clubOfPlayer[row.name], mySchoolName || ownSchoolForStats)?"#047a4f":C.textSec }}>{clubOfPlayer[row.name]}</span>
+                  )}</div>
                   {row.sub && <div style={{ fontSize:14, color:C.textSec, marginTop:1 }}>{row.sub}</div>}
                 </div>
                 <div style={{ fontSize:17, fontWeight:800, color:C.navy }}>{row.val}</div>
@@ -8983,8 +9002,21 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
                   <button key={d} style={{ ...S.togBtn(selectedDate===d, C.navy), fontSize:14.5, padding:"8px 14px" }} onClick={()=>setSelectedDate(d)}>{fmtDate(d)}</button>
                 ))}
               </div>
+              <div style={{ fontSize:13, color:C.textSec, margin:"14px 0 8px", fontWeight:700 }}>ランキングに入れる選手</div>
+              <div style={{ display:"flex", border:`1px solid ${C.border}`, borderRadius:10, overflow:"hidden" }}>
+                {[[false, `${mySchoolName || "自チーム"}のみ`], [true, "他チームも含める"]].map(([v, label]) => (
+                  <button key={String(v)} onClick={()=>changeIncludeOthers(v)}
+                    style={{ flex:1, border:"none", padding:"10px 6px", fontSize:13.5, fontWeight:800, cursor:"pointer", background:includeOthers===v?C.navy:C.white, color:includeOthers===v?C.white:C.textSec }}
+                  >{label}</button>
+                ))}
+              </div>
+              {includeOthers && <div style={{ fontSize:11.5, color:C.textSec, marginTop:6, lineHeight:1.6 }}>その日に記録した全試合の選手を入れます。名前の横に所属を表示します。CSVもこの内容で保存されます。</div>}
               <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginTop:10 }}>
-                <div style={{ fontSize:13, color:C.textSec }}>{matchesOfDay.length}試合</div>
+                <div style={{ fontSize:13, color:C.textSec }}>{(() => {
+                  const ownCount = matchesOfDay.filter(m => !isOtherTeamsMatch(m, mySchoolName)).length;
+                  const otherCount = matchesOfDay.length - ownCount;
+                  return includeOthers && otherCount > 0 ? `${matchesOfDay.length}試合（他チームどうし ${otherCount}試合を含む）` : `${includeOthers ? matchesOfDay.length : ownCount}試合`;
+                })()}</div>
                 <button
                   disabled={dateLoading || csvExporting}
                   onClick={openCsv}
@@ -9067,7 +9099,11 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
                       <div key={row.name} style={{ display:"flex", alignItems:"center", gap:10, padding:"9px 0", borderBottom: i<Math.min(m.list.length,10)-1?`1px solid ${C.border}`:"none" }}>
                         <div style={{ width:26, textAlign:"center", fontSize:15, fontWeight:800, color:i<3?C.navy:C.textSec }}>{i+1}</div>
                         <div style={{ flex:1 }}>
-                          <div style={{ fontSize:16, fontWeight:700 }}>{row.name}</div>
+                          <div style={{ fontSize:16, fontWeight:700 }}>{row.name}{includeOthers && clubOfPlayer[row.name] && (
+                    <span style={{ display:"inline-block", fontSize:10.5, fontWeight:700, borderRadius:5, padding:"1px 6px", marginLeft:6, verticalAlign:"middle",
+                      background:isOwnClubName(clubOfPlayer[row.name], mySchoolName || ownSchoolForStats)?C.accentL:"#eef1f5",
+                      color:isOwnClubName(clubOfPlayer[row.name], mySchoolName || ownSchoolForStats)?"#047a4f":C.textSec }}>{clubOfPlayer[row.name]}</span>
+                  )}</div>
                           {row.sub && <div style={{ fontSize:14, color:C.textSec, marginTop:1 }}>{row.sub}</div>}
                         </div>
                         <div style={{ fontSize:17, fontWeight:800, color:C.navy }}>{row.val}</div>
