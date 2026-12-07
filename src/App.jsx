@@ -5675,6 +5675,7 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
       totalMatches: 0, registeredMatches: 0, venues: new Set(),
       teamWin: 0, teamLoss: 0, indWin: 0, indLoss: 0,
       hasLinkedPlayer: false,
+      hasVideo: false, hasAi: false, // ★大会タブの🎥・🤖絞り込み用（この大会のどれかの試合に動画／AI分析があるか）
     });
     const statusById = {};
     allMatchesRaw.forEach(m => { statusById[m.id] = m.status; });
@@ -5693,6 +5694,8 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
       }
       if (linkedPlayerName && !a.hasLinkedPlayer &&
           m.players.some(p => p.player_name === linkedPlayerName && p.team === "A")) a.hasLinkedPlayer = true;
+      if ((m.video_links || []).length > 0) a.hasVideo = true;
+      if (aiAnalysesMap[m.id]) a.hasAi = true;
     });
 
     allTeamMatches.forEach(tm => {
@@ -5711,9 +5714,11 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
         else if (tm.my_score < tm.opponent_score) a.teamLoss++;
       }
       if (linkedPlayerName && !a.hasLinkedPlayer && teamMatchHasPlayer(tm, linkedPlayerName)) a.hasLinkedPlayer = true;
+      if ((tm.video_links || []).length > 0) a.hasVideo = true;
+      if ((tm.games || []).some(g => g.match_id && aiAnalysesMap[g.match_id])) a.hasAi = true;
     });
     return map;
-  }, [allMatches, allMatchesRaw, allTeamMatches, linkedPlayerName, teamMatchHasPlayer, resolveTournamentId]);
+  }, [allMatches, allMatchesRaw, allTeamMatches, linkedPlayerName, teamMatchHasPlayer, resolveTournamentId, aiAnalysesMap]);
 
   // ★月指定カレンダーの「試合データあり」判定も、毎回の再描画で全試合を走査しないよう先に作っておく
   const monthsWithData = useMemo(() => {
@@ -5796,6 +5801,9 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
     //   （以前は試合が1つも無い大会＝これからの大会が、出場選手に入っていても消えていた）
     if (childOnly && linkedPlayerName && !tournamentAgg[t.id]?.hasLinkedPlayer
         && !(linkedPlayerId && (t.participant_player_ids || []).includes(linkedPlayerId))) return false;
+    // ★🎥・🤖の絞り込み：個人戦・団体戦のどれか1試合にでも動画（AI分析）がある大会だけを残す
+    if (filterHasVideo && !tournamentAgg[t.id]?.hasVideo) return false;
+    if (filterHasAi && !tournamentAgg[t.id]?.hasAi) return false;
     return true;
   });
   // ★今日が開催期間に入っている大会（開催中）は、同日に複数あってもすべて一番上に表示する。
@@ -5977,17 +5985,18 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
           )}
           {/* ★個人戦・団体戦タブ：動画リンクがある試合だけ／AI分析がある試合だけを絞り込むアイコントグル。テキストなしで正方形のボタンにし、既存チップの右に区切り線を挟んで並べる
               団体戦では「どれか1つの番手に動画（AI分析）がある団体戦」を残す（カードの🎥・🤖ボタンが出る条件と同じ） */}
-          {(timeTab === "individual" || timeTab === "team") && (
+          {/* ★大会タブにも同じボタンを出す（個人戦・団体戦のどれかの試合に動画／AI分析がある大会を残す） */}
+          {(timeTab === "individual" || timeTab === "team" || timeTab === "tournament") && (
             <>
               <div style={{ width:1, height:20, background:C.border, margin:"0 2px" }} />
               <button
                 onClick={()=>setFilterHasVideo(v=>!v)}
-                title="動画リンクがある試合だけ"
+                title={timeTab === "tournament" ? "動画リンクがある試合を含む大会だけ" : "動画リンクがある試合だけ"}
                 style={{ padding:0, width:34, height:34, borderRadius:10, border:"1.5px solid "+(filterHasVideo?"#c4302b":C.border), background:filterHasVideo?"#fdeceb":C.white, display:"inline-flex", alignItems:"center", justifyContent:"center", lineHeight:1, color:filterHasVideo?"#c4302b":C.textSec, fontSize:15, cursor:"pointer", flexShrink:0 }}
               >🎥</button>
               <button
                 onClick={()=>setFilterHasAi(v=>!v)}
-                title="AI分析がある試合だけ"
+                title={timeTab === "tournament" ? "AI分析がある試合を含む大会だけ" : "AI分析がある試合だけ"}
                 style={{ padding:0, width:34, height:34, borderRadius:10, border:"1.5px solid "+(filterHasAi?"#3a4152":C.border), background:filterHasAi?"#eef0f6":C.white, display:"inline-flex", alignItems:"center", justifyContent:"center", lineHeight:1, color:filterHasAi?"#3a4152":C.textSec, fontSize:15, cursor:"pointer", flexShrink:0 }}
               >🤖</button>
             </>
