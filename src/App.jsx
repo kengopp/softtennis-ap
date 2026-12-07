@@ -8743,6 +8743,9 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
   const [dateIndex, setDateIndex] = useState({});      // { "YYYY-MM-DD": [matchId, matchId, ...] }（軽量。点数などは含まない）
   const [detailsByDate, setDetailsByDate] = useState({}); // { "YYYY-MM-DD": [match, match, ...] }（選択済みの日だけフル取得してキャッシュ）
   const [selectedDate, setSelectedDate] = useState(null);
+  // ★日付の「すべて」（大会の全日程を合算して表示する）を選んでいるときの値
+  const ALL_DATES = "__all__";
+  const isAllDates = selectedDate === ALL_DATES;
   const [expandedMetric, setExpandedMetric] = useState(null); // 「11位以降を見る」で開く項目キー
   // ★「11位以降を見る」から戻ったとき、一覧の元の位置（押したランキングのところ）に戻すため、
   //   開く直前のスクロール位置を覚えておく。開いた一覧は1位から見られるよう一番上に移動する。
@@ -8804,7 +8807,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
         const dates = Object.keys(index)
           .filter(d => (!tStart || d >= tStart) && (!tEnd || d <= tEnd))
           .sort();
-        setSelectedDate(prev => (prev && index[prev]) ? prev : (dates[0] ?? null));
+        setSelectedDate(prev => (prev === ALL_DATES && dates.length > 0) ? prev : (prev && index[prev]) ? prev : (dates[0] ?? null));
       } catch (e) {
         if (!cancelled) setLoadError(e);
       } finally {
@@ -8824,16 +8827,21 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
   //   開催日数が多い大会ほど初回表示にかかるデータ量・処理量を抑える。
   useEffect(() => {
     if (!selectedDate) return;
-    if (detailsByDate[selectedDate]) return; // 取得済みならスキップ
-    const matchIds = dateIndex[selectedDate] || [];
+    // ★「すべて」のときは、まだ読み込んでいない日だけをまとめて読み込む
+    const targetDates = selectedDate === ALL_DATES ? availableDates : [selectedDate];
+    const missing = targetDates.filter(d => !detailsByDate[d]);
+    if (missing.length === 0) return; // 取得済みならスキップ
     let cancelled = false;
     setDateLoading(true);
 
     (async () => {
       try {
-        const details = await getRankingMatchDetails(matchIds);
-        if (cancelled) return;
-        setDetailsByDate(prev => ({ ...prev, [selectedDate]: details }));
+        const fetched = {};
+        for (const d of missing) {
+          fetched[d] = await getRankingMatchDetails(dateIndex[d] || []);
+          if (cancelled) return;
+        }
+        setDetailsByDate(prev => ({ ...prev, ...fetched }));
       } catch (e) {
         if (!cancelled) setLoadError(e);
       } finally {
@@ -8844,7 +8852,11 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
     return () => { cancelled = true; };
   }, [selectedDate, dateIndex]);
 
-  const matchesOfDay = selectedDate ? (detailsByDate[selectedDate] || []) : [];
+  // ★「すべて」のときは全日程の試合をまとめる（集計は日ごとに分けて渡す）
+  const dayGroupsShown = isAllDates
+    ? availableDates.map(d => ({ date: d, matches: detailsByDate[d] || [] }))
+    : (selectedDate ? [{ date: selectedDate, matches: detailsByDate[selectedDate] || [] }] : []);
+  const matchesOfDay = dayGroupsShown.flatMap(g => g.matches);
 
 
   // ★選手ごとの集計（自チーム側の選手が対象。東福岡 対 東福岡 のような自チーム同士の対戦では、
@@ -8856,7 +8868,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
   let players = [];
   let computeError = null;
   try {
-    players = aggregateRankingPlayers([{ date: selectedDate, matches: matchesOfDay }], mySchoolName, includeOthers);
+    players = aggregateRankingPlayers(dayGroupsShown, mySchoolName, includeOthers);
   } catch (e) {
     computeError = e;
   }
@@ -8882,7 +8894,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
     if (csvExporting) return;
     setCsvExporting(true);
     try {
-      const targetDates = range === "all" ? availableDates : [selectedDate];
+      const targetDates = (range === "all" || isAllDates) ? availableDates : [selectedDate];
       const missing = targetDates.filter(d => !detailsByDate[d]);
       const fetched = {};
       for (const d of missing) {
@@ -8893,7 +8905,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
       const list = aggregateRankingPlayers(groups, mySchoolName, includeOthers);
       if (list.length === 0) { alert("保存できるデータがありません"); return; }
       const safeName = String(tournament.name || "大会").replace(/[\\/:*?"<>|\s]+/g, "_");
-      const suffix = range === "all" ? "全日程" : String(selectedDate || "").replace(/-/g, "");
+      const suffix = (range === "all" || isAllDates) ? "全日程" : String(selectedDate || "").replace(/-/g, "");
       downloadTextFile(buildRankingCsv(list, includeOthers), `日別ランキング_${safeName}_${suffix}.csv`);
       setCsvSheetOpen(false);
     } catch (e) {
@@ -8905,6 +8917,8 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
   function openCsv() {
     // 開催日が1日だけの大会は、選ぶ必要がないのでそのまま保存する
     if (availableDates.length <= 1) { handleExportCsv("day"); return; }
+    // 「すべて」を選んでいるときは、選ぶまでもなく全日程を出力する
+    if (isAllDates) { handleExportCsv("all"); return; }
     setCsvRange("day");
     setCsvSheetOpen(true);
   }
@@ -8998,6 +9012,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
             <div style={{ ...S.card, padding:14, marginBottom:14 }}>
               <div style={{ fontSize:13, color:C.textSec, marginBottom:8, fontWeight:700 }}>日付を選択</div>
               <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+                <button style={{ ...S.togBtn(isAllDates, C.navy), fontSize:14.5, padding:"8px 14px" }} onClick={()=>setSelectedDate(ALL_DATES)}>すべて</button>
                 {availableDates.map(d=>(
                   <button key={d} style={{ ...S.togBtn(selectedDate===d, C.navy), fontSize:14.5, padding:"8px 14px" }} onClick={()=>setSelectedDate(d)}>{fmtDate(d)}</button>
                 ))}
@@ -9010,7 +9025,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
                   >{label}</button>
                 ))}
               </div>
-              {includeOthers && <div style={{ fontSize:11.5, color:C.textSec, marginTop:6, lineHeight:1.6 }}>その日に記録した全試合の選手を入れます。名前の横に所属を表示します。CSVもこの内容で保存されます。</div>}
+              {includeOthers && <div style={{ fontSize:11.5, color:C.textSec, marginTop:6, lineHeight:1.6 }}>{isAllDates ? "大会の全日程" : "その日"}に記録した全試合の選手を入れます。名前の横に所属を表示します。CSVもこの内容で出力されます。</div>}
               <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginTop:10 }}>
                 <div style={{ fontSize:13, color:C.textSec }}>{(() => {
                   const ownCount = matchesOfDay.filter(m => !isOtherTeamsMatch(m, mySchoolName)).length;
@@ -9021,7 +9036,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
                   disabled={dateLoading || csvExporting}
                   onClick={openCsv}
                   style={{ fontSize:14, fontWeight:800, color:C.navy, background:C.gray, border:`1px solid ${C.border}`, borderRadius:9, padding:"8px 14px", cursor:"pointer", opacity:(dateLoading||csvExporting)?0.5:1 }}
-                >{csvExporting && !csvSheetOpen ? "作成中..." : "📄 CSVで保存"}</button>
+                >{csvExporting && !csvSheetOpen ? "作成中..." : "📄 CSV出力"}</button>
               </div>
             </div>
 
@@ -9132,8 +9147,8 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
           <div style={{ position:"fixed", inset:0, zIndex:50, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
             <div style={{ position:"absolute", inset:0, background:"rgba(15,32,68,0.45)" }} onClick={()=>{ if(!csvExporting) setCsvSheetOpen(false); }}/>
             <div style={{ position:"relative", background:C.white, borderRadius:"18px 18px 0 0", padding:"18px 16px", paddingBottom:"calc(20px + env(safe-area-inset-bottom, 0px))", maxWidth:520, width:"100%", margin:"0 auto" }}>
-              <div style={{ fontSize:15, fontWeight:800, color:C.navy, marginBottom:4 }}>📄 CSVで保存</div>
-              <div style={{ fontSize:12, color:C.textSec, marginBottom:14, lineHeight:1.6 }}>選手ごとの成績を1人1行で保存します。Excelやスプレッドシートで開けます。</div>
+              <div style={{ fontSize:15, fontWeight:800, color:C.navy, marginBottom:4 }}>📄 CSV出力</div>
+              <div style={{ fontSize:12, color:C.textSec, marginBottom:14, lineHeight:1.6 }}>選手ごとの成績を1人1行で出力します。Excelやスプレッドシートで開けます。</div>
               {opts.map(o => {
                 const on = csvRange === o.key;
                 return (
@@ -9147,7 +9162,7 @@ function DailyPlayerRankingScreen({ tournament, onBack, mySchoolName }) {
                 );
               })}
               {csvRange === "all" && <div style={{ fontSize:11, color:C.textSec, margin:"2px 2px 6px" }}>※まだ開いていない日の試合も読み込むため、少し時間がかかります</div>}
-              <button disabled={csvExporting} onClick={()=>handleExportCsv(csvRange)} style={{ width:"100%", padding:13, border:"none", borderRadius:12, background:C.navy, color:C.white, fontSize:14, fontWeight:800, marginTop:6, cursor:"pointer", opacity:csvExporting?0.6:1 }}>{csvExporting ? "作成中..." : "保存する"}</button>
+              <button disabled={csvExporting} onClick={()=>handleExportCsv(csvRange)} style={{ width:"100%", padding:13, border:"none", borderRadius:12, background:C.navy, color:C.white, fontSize:14, fontWeight:800, marginTop:6, cursor:"pointer", opacity:csvExporting?0.6:1 }}>{csvExporting ? "作成中..." : "出力する"}</button>
               <button disabled={csvExporting} onClick={()=>setCsvSheetOpen(false)} style={{ width:"100%", padding:12, border:`1px solid ${C.border}`, borderRadius:12, background:C.white, color:C.navy, fontSize:13, fontWeight:700, marginTop:8, cursor:"pointer" }}>← 戻る</button>
             </div>
           </div>
