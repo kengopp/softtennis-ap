@@ -15049,6 +15049,18 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
                     <div style={{ fontSize:22, fontWeight:900, color:boutAWin?C.teamA:boutBWin?C.teamB:C.textSec, minWidth:48, textAlign:"right" }}>{match.match_score_a}-{match.match_score_b}</div>
                   )}
                 </div>
+                {/* ★2026-12 コメント（試合メモ）はボタン列ではなく、カードの中に💬の帯で1行目を出す（タップで全文）。
+                      以前は📝ボタンが✏️（選手名の修正）と似ていて見分けにくかったため */}
+                {match?.memo && (
+                  <div
+                    onClick={e=>{ e.stopPropagation(); setMemoView(match); }}
+                    style={{ marginTop:8, display:"flex", alignItems:"center", gap:6, background:"#fff8e6", border:"1px solid #f3dfa6", borderRadius:10, padding:"6px 10px", fontSize:12, lineHeight:1.5, color:"#6b5410", cursor:"pointer" }}
+                  >
+                    <span style={{ flexShrink:0 }}>💬</span>
+                    <span style={{ flex:1, minWidth:0, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{String(match.memo).split("\n").find(l => l.trim()) || match.memo}</span>
+                    <span style={{ flexShrink:0, fontWeight:800, color:"#a07a12" }}>全文 ›</span>
+                  </div>
+                )}
               </div>
 
               {/* ★操作ボタンも個人戦カードと同じ「枠いっぱい・区切り線だけ」のボタン列にする */}
@@ -15121,23 +15133,18 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
                 )
               )}
 
-              {/* ★個人戦カードと同じボタン列：左下🗑 → コピー → 📝メモ → 🎥動画（右下） → 🤖 */}
+              {/* ★ボタン列：左下🗑 → ✏️選手名の修正 → コピー → 🎥動画 → 🤖（コメントはカードの中の💬の帯から開く） */}
               {match?.id && (
                 <div style={{ display:"flex", borderTop:"1px solid "+C.border }}>
                   {!isViewer && <button style={{ width:52, padding:"8px", background:"#fdecea", color:C.red, border:"none", borderRight:"1px solid "+C.border, fontSize:11, fontWeight:700, cursor:"pointer" }} onClick={()=>setConfirmDeleteBout({ matchId: match.id, gameId: game?.id, orderNum })}>🗑</button>}
-                  {!isViewer && <button style={{ flex:1, padding:"8px 12px", textAlign:"left", background:"#f5f5f5", color:C.navy, border:"none", fontSize:11, fontWeight:700, cursor:"pointer" }} onClick={()=>onCopyMatch && onCopyMatch(match.id)}>📋 コピーして新規作成</button>}
                   {canEditPlayers && (
                     <button
-                      style={{ width:44, padding:"8px", background:"#f5f5f5", color:C.navy, border:"none", borderLeft:"1px solid "+C.border, fontSize:12, fontWeight:700, cursor:"pointer" }}
+                      title="選手名の修正"
+                      style={{ width:44, padding:"8px", background:"#eef3fc", color:C.navy, border:"none", borderRight:"1px solid "+C.border, fontSize:12, fontWeight:700, cursor:"pointer" }}
                       onClick={()=>onEditPlayers && onEditPlayers(match.id, orderNum)}
                     >✏️</button>
                   )}
-                  {match.memo && (
-                    <button
-                      style={{ width:44, padding:"8px", background:C.accentL, color:C.navy, border:"none", borderLeft:"1px solid "+C.border, fontSize:12, fontWeight:700, cursor:"pointer" }}
-                      onClick={()=>setMemoView(match)}
-                    >📝</button>
-                  )}
+                  {!isViewer && <button style={{ flex:1, padding:"8px 12px", textAlign:"left", background:"#f5f5f5", color:C.navy, border:"none", fontSize:11, fontWeight:700, cursor:"pointer" }} onClick={()=>onCopyMatch && onCopyMatch(match.id)}>📋 コピーして新規作成</button>}
                   {hasVideo && (
                     <button
                       style={{ width:52, padding:"8px", background:"#fdeceb", color:"#c4302b", border:"none", borderLeft:"1px solid "+C.border, fontSize:11, fontWeight:700, cursor:"pointer", whiteSpace:"nowrap" }}
@@ -15187,7 +15194,7 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
         );
       })()}
 
-      {/* ★番手カードの📝から開く試合メモ（個人戦一覧と同じ表示） */}
+      {/* ★番手カードの💬の帯から開く試合メモ（個人戦一覧と同じ表示） */}
       {memoView && (
         <Modal onClose={()=>setMemoView(null)}>
           <h3 style={{ fontSize:14,fontWeight:800,color:C.navy,marginBottom:12 }}>📝 試合メモ</h3>
