@@ -22473,7 +22473,7 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
                       {[["A",teamALabel],["B",teamBLabel]].map(([team,name])=>(
                         <tr key={team}>
                           <td style={{ fontSize:10,color:team==="A"?C.teamA:C.teamB,fontWeight:700,paddingRight:8,whiteSpace:"nowrap" }}>
-                            {g.server_team===team && <span style={{ display:"inline-block",width:8,height:8,borderRadius:"50%",background:team==="A"?C.teamA:C.teamB,marginRight:4,verticalAlign:"middle" }} title="サーブ側"/>}
+                            {/* ★サーブ側はペア名の左の紺色の縦バーで示す。サーブしない側も同じ幅を空けて名前の頭をそろえる */}<span style={{ display:"inline-block",width:4,height:14,borderRadius:2,background:g.server_team===team?C.navy:"transparent",marginRight:5,verticalAlign:"middle" }} title={g.server_team===team?"サーブ側":undefined}/>
                             {name}
                           </td>
                           {g.points.map((pt,i)=>(
