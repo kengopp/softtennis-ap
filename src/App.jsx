@@ -22473,7 +22473,7 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
                       {[["A",teamALabel],["B",teamBLabel]].map(([team,name])=>(
                         <tr key={team}>
                           <td style={{ fontSize:10,color:team==="A"?C.teamA:C.teamB,fontWeight:700,paddingRight:8,whiteSpace:"nowrap" }}>
-                            {g.server_team===team && <span style={{ display:"inline-block",width:8,height:8,borderRadius:"50%",background:C.red,marginRight:4,verticalAlign:"middle" }} title="サーブ側"/>}
+                            {g.server_team===team && <span style={{ display:"inline-block",width:8,height:8,borderRadius:"50%",background:team==="A"?C.teamA:C.teamB,marginRight:4,verticalAlign:"middle" }} title="サーブ側"/>}
                             {name}
                           </td>
                           {g.points.map((pt,i)=>(
