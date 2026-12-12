@@ -1735,6 +1735,46 @@ function seedSavedSnapshot(match) { if (match?.id) _savedMatchSnapshots.set(matc
 function dropSavedSnapshot(matchId) { if (matchId) _savedMatchSnapshots.delete(matchId); else _savedMatchSnapshots.clear(); }
 
 // 試合の行を保存する（動画リンクの列がまだ無い環境では、その項目だけ外して保存し直す）
+// ★試合の選手（match_players）を安全に入れ替える。2026-12
+//   以前は「全部消してから入れ直す」順番だったため、入れ直しが失敗すると選手が0人になっていた
+//   （団体戦で途中終了したら自チームのペアまで「未登録」になった）。
+//   ・今の登録内容と同じなら何もしない（途中終了・中断など、選手が変わらない保存では触らない）
+//   ・変わっていれば「先に保存（上書き）→ 使わなくなった行だけ消す」。保存に失敗しても元の選手は残る
+async function replaceMatchPlayers(matchId, players) {
+  const rows = (players ?? []).map(p => playerRowOf({ ...p, id: p.id || uid() }, matchId));
+  const { data: existing, error: exErr } = await supabase.from("match_players")
+    .select("id,match_id,team,player_name,club_name,position,order_num,entry_no").eq("match_id", matchId);
+  if (exErr) throw exErr;
+  const cur = existing ?? [];
+  // 安全装置：保存内容が空なのに登録済みの選手がいる場合は、読み込みの失敗とみなして触らない
+  if (rows.length === 0 && cur.length > 0) {
+    console.error("replaceMatchPlayers: 既存の選手がいるのに保存内容が空のため、何もしませんでした。match_id=", matchId);
+    return;
+  }
+  const keyOf = r => [r.id, r.team, r.player_name || "", r.club_name || "", r.position || "", Number(r.order_num) || 0, r.entry_no || ""].join("\u0001");
+  const sameAsNow = rows.length === cur.length && rows.map(keyOf).sort().join("\u0002") === cur.map(keyOf).sort().join("\u0002");
+  if (sameAsNow) return;
+  const keepIds = new Set(rows.map(r => r.id));
+  const staleIds = cur.filter(r => !keepIds.has(r.id)).map(r => r.id);
+  if (rows.length) {
+    const { error: upErr } = await supabase.from("match_players").upsert(rows);
+    if (upErr) {
+      // 同じ枠（チーム・順番）の古い行が邪魔をして保存できない場合だけ、古い行を消してから保存し直す。
+      // それでも失敗したら、消した行を元に戻してからエラーにする（選手が0人のまま残らないように）
+      if (upErr.code !== "23505" || !staleIds.length) throw upErr;
+      await deleteRowsByIds("match_players", staleIds);
+      const { error: retryErr } = await supabase.from("match_players").upsert(rows);
+      if (retryErr) {
+        const restore = cur.filter(r => staleIds.includes(r.id));
+        if (restore.length) await supabase.from("match_players").upsert(restore);
+        throw retryErr;
+      }
+      return;
+    }
+  }
+  if (staleIds.length) await deleteRowsByIds("match_players", staleIds);
+}
+
 async function upsertMatchRow(matchRow) {
   let { error: mErr } = await supabase.from("matches").upsert(matchRow);
   // ★video_links 列がまだ無い場合は、その項目だけ外して保存し直す。
@@ -1813,14 +1853,7 @@ async function saveMatchIncremental(match, matchRow, snap) {
   ]);
   const first = [upsertMatchRow(matchRow)];
   if (playersChanged) {
-    first.push((async () => {
-      const { error: dErr } = await supabase.from("match_players").delete().eq("match_id", mid);
-      if (dErr) throw dErr;
-      if (match.players?.length) {
-        const { error: pErr } = await supabase.from("match_players").insert(match.players.map(p => playerRowOf(p, mid)));
-        if (pErr) throw pErr;
-      }
-    })());
+    first.push(replaceMatchPlayers(mid, match.players)); // ★全部消してから入れ直すのをやめ、安全に入れ替える
   }
   if (changedGames.length) {
     first.push((async () => { const { error } = await supabase.from("games").upsert(changedGames); if (error) throw error; })());
@@ -1909,18 +1942,8 @@ async function saveMatch(match, { isNew = false, incremental = false } = {}) {
   // 選手情報：一旦削除してから入れ直す（シンプルで確実な方式）
   // ★安全装置：本来選手が登録されているはずの試合で、保存内容の選手が0人の場合は
   // 　取得エラー等で空のまま読み込んでしまった可能性が高いため、削除をスキップして実データを保護する
-  const { data: existingPlayers } = chk(await supabase.from("match_players").select("id").eq("match_id", match.id));
-  const playersLooksLikeAccidentalWipe = !(match.players?.length) && (existingPlayers ?? []).length > 0;
-  if (playersLooksLikeAccidentalWipe) {
-    console.error("saveMatch: 既存のmatch_playersがあるのに保存内容が空のため、削除処理をスキップしました。match_id=", match.id);
-  } else {
-    chk(await supabase.from("match_players").delete().eq("match_id", match.id));
-    if (match.players?.length) {
-      const playerRows = match.players.map(p => playerRowOf(p, match.id));
-      const { error: pErr } = await supabase.from("match_players").insert(playerRows);
-      if (pErr) throw pErr;
-    }
-  }
+  // ★選手は「変わったときだけ」「先に保存してから古い行を消す」安全な入れ替えにする（空のときに消さない安全装置も中にある）
+  await replaceMatchPlayers(match.id, match.players);
 
   // ゲーム・ポイント・フォルト：
   // ★以前は「全部削除→全部挿入」の順で処理していたが、連続でスコア登録が走ると
@@ -7398,6 +7421,18 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
     return String(b.match_date || "").localeCompare(String(a.match_date || ""));
   });
 
+  // ★団体戦の「試合カード」は、作成した順に下から積み上げる（一番新しく作った試合が一番上）。2026-12
+  //   以前は上の回戦順だったが、「リーグ 1試合目」「選抜決め」のような自由入力の回戦名は順位が同じになり、
+  //   日付も同じ大会では並びがばらばら（データベースの取り出し順）になっていたため。
+  //   作成日時が無い古いデータどうしは、これまでの回戦順で並べる。
+  const cardTeamMatches = [...sortedTeamMatches].sort((a, b) => {
+    const ca = a.created_at || "", cb = b.created_at || "";
+    if (ca && cb && ca !== cb) return cb.localeCompare(ca);
+    if (ca && !cb) return -1;
+    if (!ca && cb) return 1;
+    return 0;
+  });
+
   const defaultIndividualSort = (a, b) => {
     const ra = roundSortRank(a.round), rb = roundSortRank(b.round);
     if (ra !== rb) return rb - ra; // 回戦が新しい方を上に
@@ -7741,7 +7776,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
         )}
 
         {!loading && seg==="team" && teamListMode==="card" && teamMatches.length===0 && <div style={{ textAlign:"center",color:C.textSec,marginTop:60 }}><div style={{ fontSize:40,marginBottom:12 }}>🏆</div>この大会の団体戦記録がありません</div>}
-        {!loading && seg==="team" && teamListMode==="card" && sortedTeamMatches.map(tm => {
+        {!loading && seg==="team" && teamListMode==="card" && cardTeamMatches.map(tm => {
           const myFullLabel = [(tm.my_school_id ? schoolMap[tm.my_school_id] : null) || mySchoolName || "自チーム", tm.my_team_division].filter(Boolean).join("");
           const oppLabel = [tm.opponent_name, tm.opponent_division].filter(Boolean).join("");
           const statusColor = tm.status === "finished" ? (tm.my_score > tm.opponent_score ? C.teamA : C.teamB) : tm.status === "active" ? C.live : (tm.status === "suspended" || tm.status === "abandoned") ? C.textSec : C.accent;
