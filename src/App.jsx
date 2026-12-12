@@ -14727,6 +14727,7 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
   const [notFound, setNotFound] = useState(false); // ★削除済みなどで団体戦が見つからない場合
   const [loading, setLoading] = useState(true);
   const [liveActive, setLiveActive] = useState(true);
+  const [tmRefreshing, setTmRefreshing] = useState(false); // ★見出しの更新ボタン（団体戦が終了していても、番手の途中スコアを取り直せるように）
   const [lastUpdated, setLastUpdated] = useState(Date.now()); // ★最終更新時刻（差分確認・再開ボタン等で使用）
   const [myUserId, setMyUserId] = useState(null);
   const [myUserName, setMyUserName] = useState("");
@@ -14929,6 +14930,8 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
         <div style={{ display:"flex", alignItems:"center", gap:12 }}>
           <button style={{ background:"none",border:"none",color:C.white,fontSize:20,cursor:"pointer" }} onClick={onBack}>←</button>
           <span style={{ fontSize:17,fontWeight:800,color:C.white,flex:1 }}>{myLabel||"自チーム"} vs {oppLabel||"相手"}</span>
+          {/* ★更新ボタン：団体戦の勝敗が決まった後も、残りの番手の今のスコアを見られるよう、いつでも押せる */}
+          <RefreshButton onClick={async ()=>{ setTmRefreshing(true); try { await loadData({ markAsChanged:true }); } finally { setTmRefreshing(false); } }} spinning={tmRefreshing} size={32} />
           {/* ★団体戦情報はチーム全員で共有・記録するデータのため、作成者以外も編集できるようにする */}
           <button style={{ background:"rgba(255,255,255,0.15)",border:"none",borderRadius:8,color:C.white,fontSize:13,padding:"5px 8px",cursor:"pointer" }} onClick={()=>onEdit&&onEdit(tm.id)}>✏️</button>
           {showTmMenu && (
