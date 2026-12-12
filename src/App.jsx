@@ -3119,6 +3119,14 @@ async function recalcTeamMatchScore(teamMatchId) {
       .eq("id", g.id)
   ));
   syncTargets.forEach(g => { g.status = "finished"; });
+  // ★スコアを付け始めている（試合が進行中）のに番手が「待機中」のまま残っている場合は「進行中」にそろえる。
+  //   試合を開いて「自分が記録者になる」から記録した場合など、番手の状態だけ更新されないことがあったため
+  //   （団体戦の画面で「予定」のまま・スコアも出ない状態になっていた）。記録者ロックはそのまま残す。
+  const liveTargets = games.filter(g => g.match_id && g.status === "waiting" && matchMap[g.match_id]?.status === "active");
+  await Promise.all(liveTargets.map(g =>
+    supabase.from("team_match_games").update({ status:"active" }).eq("id", g.id).eq("status","waiting")
+  ));
+  liveTargets.forEach(g => { g.status = "active"; });
 
   let myScore = 0, oppScore = 0;
   for (const g of games) {
@@ -3149,7 +3157,7 @@ async function recalcTeamMatchScore(teamMatchId) {
   // ★団体戦そのものを中断・途中終了にしている場合は、利用者が「再開」「取り消し」を押すまでその状態を保つ
   const newStatus = (tm.status === "suspended" || tm.status === "abandoned") ? tm.status
     : winDecided || allDone ? "finished" : "active";
-  const changed = tm.my_score !== myScore || tm.opponent_score !== oppScore || tm.status !== newStatus;
+  const changed = tm.my_score !== myScore || tm.opponent_score !== oppScore || tm.status !== newStatus || liveTargets.length > 0;
 
   if (changed) {
     const { error: updateErr } = await supabase.from("team_matches").update({
@@ -14974,14 +14982,16 @@ function TeamMatchDetail({ teamMatchId, onBack, onOpenMatch, onNewMatch, onStart
         {/* 番手ごとのカード */}
         {gameStatuses.map(({ orderNum, game, match }) => {
           const recorderName = game?.recorder_name;
-          const isRecording = game?.status === "active";
+          // ★番手の状態が「待機中」のままでも、試合そのものが進行中ならスコアを付けている最中として扱う
+          //   （個人戦のカードと同じく「試合中」と今のスコアを出す）
+          const isRecording = game?.status === "active" || (game?.status === "waiting" && match?.status === "active");
           // ★スコアがそのゲーム形式の先取本数に達していれば、statusが"abandoned"でも
           // 　実際には最後まで消化された試合とみなし「終了」表示にする（誤操作の途中終了ボタン対策）
           const naturallyFinished = match && looksNaturallyFinished(match);
           const isFinished = game?.status === "finished" || (match?.status === "abandoned" && naturallyFinished);
           const isAbandoned = match?.status === "abandoned" && !naturallyFinished;
           const isSuspended = game?.status === "suspended" && !isAbandoned && !naturallyFinished;
-          const isWaiting = !game || game.status === "waiting";
+          const isWaiting = (!game || game.status === "waiting") && !isRecording;
 
           const aPlayers = match?.match_players?.filter(p=>p.team==="A").sort((a,b)=>a.order_num-b.order_num).map(p=>p.player_name).join("/") || "";
           const bPlayers = match?.match_players?.filter(p=>p.team==="B").sort((a,b)=>a.order_num-b.order_num).map(p=>p.player_name).join("/") || "";
@@ -21418,7 +21428,9 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
                   const profile = await getMyProfile();
                   if (teamMatchId) {
                     const { data: tmg } = await supabase.from("team_match_games").select("id").eq("match_id", match.id).maybeSingle();
-                    if (tmg) await updateTeamMatchGame(tmg.id, { recorder_id:user.id, recorder_name: profile?.name || null });
+                    // ★すでにスコアを付け始めている試合なら、ロックだけでなく番手の状態も「進行中」にする
+                    //   （待機中のままだと団体戦の画面で「予定」表示になり、スコアも出ないため）
+                    if (tmg) await updateTeamMatchGame(tmg.id, { ...(match.status === "active" ? { status:"active" } : {}), recorder_id:user.id, recorder_name: profile?.name || null });
                   } else {
                     // ★created_byは「誰が試合を作ったか」の記録なので書き換えない。記録者だけを付け替える。
                     await supabase.from("matches").update({ recorder_id:user.id, recorder_name: profile?.name || null }).eq("id", match.id);
