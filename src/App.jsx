@@ -470,7 +470,7 @@ const countsAsFinished = (m) => !!m && !isOtherTeamsMatch(m) && (m.status === "f
 // ★以前は「終了・途中終了・中断」以外をすべて「進行中」と表示していたため、
 //   まだ始まっていない予定（scheduled）や待機中（waiting）の試合まで「進行中」と出てしまっていた。
 //   試合一覧では「予定」と出るのに戦績画面では「進行中」と出る、という食い違いの原因。
-const matchStatusShortLabel = (m) => (m.status==="finished" || (m.status==="abandoned" && looksNaturallyFinished(m))) ? `${m.match_score_a}-${m.match_score_b}` : m.status==="abandoned" ? `途中終了 ${m.match_score_a}-${m.match_score_b}` : m.status==="suspended" ? `中断 ${m.match_score_a}-${m.match_score_b}` : m.status==="scheduled" ? "予定" : m.status==="waiting" ? "待機中" : "進行中";
+const matchStatusShortLabel = (m) => (m.status==="finished" || (m.status==="abandoned" && looksNaturallyFinished(m))) ? `${m.match_score_a}-${m.match_score_b}` : m.status==="canceled" ? "中止" : m.status==="abandoned" ? `途中終了 ${m.match_score_a}-${m.match_score_b}` : m.status==="suspended" ? `中断 ${m.match_score_a}-${m.match_score_b}` : m.status==="scheduled" ? "予定" : m.status==="waiting" ? "待機中" : "進行中";
 // ★選手選択チップの並び順をバラバラ（登録順）ではなく五十音順に揃えるための比較関数。
 //   読み仮名（ふりがな）は選手マスターに保存していないため完全な厳密さではないが、
 //   日本語ロケールでの文字列比較（Intl collation）により実用上ほぼ五十音順になる。
@@ -5310,6 +5310,7 @@ function PracticeMatchList({ onOpen, onNew }) {
       return { t: `${a}-${b} ${a > b ? "勝ち" : a < b ? "負け" : ""}（終了）`, c: C.textSec, cont:false };
     }
     if (st === "scheduled" || st === "waiting") return { t: "これから（▶ はじめる）", c: C.accent, cont:true };
+    if (st === "canceled") return { t: "中止", c: C.textSec, cont:false }; // ★試合の中止（2026-12）
     if (st === "suspended" || st === "abandoned") return { t: `${m.match_score_a ?? 0}-${m.match_score_b ?? 0}（中断・▶ 続きから）`, c: "#b45309", cont:true };
     return { t: `${m.match_score_a ?? 0}-${m.match_score_b ?? 0}（途中・▶ 続きから）`, c: C.accent, cont:true };
   };
@@ -6376,7 +6377,7 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
               const bNames = bPlayers.map(p=>p.player_name).join("/");
               const aClub = aPlayers[0]?.club_name || "";
               const bClub = bPlayers[0]?.club_name || "";
-              const borderColor = m.status==="active" ? C.live : m.status==="waiting" ? C.waitBar : m.status==="scheduled" ? C.accent : m.status==="abandoned" ? C.textSec : m.status==="suspended" ? C.textSec : aWin ? C.teamA : bWin ? C.teamB : C.border;
+              const borderColor = m.status==="active" ? C.live : m.status==="waiting" ? C.waitBar : m.status==="scheduled" ? C.accent : m.status==="abandoned" || m.status==="canceled" ? C.textSec : m.status==="suspended" ? C.textSec : aWin ? C.teamA : bWin ? C.teamB : C.border;
               const isMyMatch = m.created_by === myId;
               return (
                 <div key={m.id} style={{ ...S.card, marginBottom:10, boxShadow:"0 1px 4px rgba(0,0,0,0.08)" }}>
@@ -6389,6 +6390,7 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
                         {m.status==="waiting" && <span style={{ fontSize:10, color:C.wait, fontWeight:700, background:C.waitL, padding:"1px 8px", borderRadius:10, whiteSpace:"nowrap" }}>⏳ 待機中</span>}
                         {m.status==="scheduled" && <span style={{ fontSize:10, color:C.accent, fontWeight:700, background:"#e8f5e9", padding:"1px 8px", borderRadius:10, whiteSpace:"nowrap" }}>予定</span>}
                         {m.status==="suspended" && <span style={{ fontSize:10, color:C.textSec, fontWeight:700, whiteSpace:"nowrap" }}>中断 {m.match_score_a}-{m.match_score_b}</span>}
+                        {m.status==="canceled" && <span style={{ fontSize:10, color:C.textSec, fontWeight:700, whiteSpace:"nowrap" }}>中止</span>}
                         {m.status==="abandoned" && <span style={{ fontSize:10, color:C.textSec, fontWeight:700, whiteSpace:"nowrap" }}>途中終了 {m.match_score_a}-{m.match_score_b}</span>}
                         <span style={{ fontSize:10, color:C.textSec, background:"#f0f0f0", padding:"1px 6px", borderRadius:6, whiteSpace:"nowrap" }}>{m.game_format}G</span>
                       </div>
@@ -6398,7 +6400,7 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
                         <div style={{ fontSize:13, fontWeight:aWin?800:600, color:aWin?C.teamA:C.text }}>{aClub && <span style={{ fontSize:13, fontWeight:700, color:"#5a6478", marginRight:6 }}>{aClub}</span>}{aNames}</div>
                         <div style={{ fontSize:13, fontWeight:bWin?800:600, color:bWin?C.teamB:C.text, marginTop:2 }}>{bClub && <span style={{ fontSize:13, fontWeight:700, color:"#5a6478", marginRight:6 }}>{bClub}</span>}{bNames}</div>
                       </div>
-                      {m.status!=="scheduled" && m.status!=="waiting" && <div style={{ fontSize:22, fontWeight:900, color:aWin?C.teamA:bWin?C.teamB:C.textSec, minWidth:48, textAlign:"right" }}>{m.match_score_a}-{m.match_score_b}</div>}
+                      {m.status!=="scheduled" && m.status!=="waiting" && m.status!=="canceled" && <div style={{ fontSize:22, fontWeight:900, color:aWin?C.teamA:bWin?C.teamB:C.textSec, minWidth:48, textAlign:"right" }}>{m.match_score_a}-{m.match_score_b}</div>}
                     </div>
                   </div>
                   <div style={{ display:"flex", borderTop:"1px solid "+C.border }}>
@@ -7942,7 +7944,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
           const oppClub = oppPlayers[0]?.club_name || "";
           const myEntryNo = myPlayers[0]?.entry_no || "";
           const oppEntryNo = oppPlayers[0]?.entry_no || "";
-          const borderColor = m.status==="active" ? C.live : m.status==="waiting" ? C.waitBar : m.status==="scheduled" ? C.accent : m.status==="abandoned" ? C.textSec : m.status==="suspended" ? C.textSec : myWin ? C.teamA : oppWin ? C.teamB : C.border;
+          const borderColor = m.status==="active" ? C.live : m.status==="waiting" ? C.waitBar : m.status==="scheduled" ? C.accent : m.status==="abandoned" || m.status==="canceled" ? C.textSec : m.status==="suspended" ? C.textSec : myWin ? C.teamA : oppWin ? C.teamB : C.border;
           return (
             <div key={m.id} style={{ ...S.card, marginBottom:10, boxShadow:reorderMode?"none":"0 1px 4px rgba(0,0,0,0.08)", border:reorderMode?"2px dashed #b9c3d3":S.card.border }}>
               <div style={{ height:4, background:borderColor }}/>
@@ -7967,7 +7969,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
                     color:m.status==="waiting"?C.wait:m.status==="active"?C.live:C.textSec,
                     background:m.status==="waiting"?C.waitL:m.status==="active"?C.liveL:"transparent",
                   }}>
-                    {m.status==="waiting" ? "待機中" : m.status==="scheduled" ? "予定" : m.status==="active" ? "試合中" : m.status==="finished" ? "終了" : m.status==="abandoned" ? "途中終了" : m.status==="suspended" ? "中断" : m.status}
+                    {m.status==="waiting" ? "待機中" : m.status==="scheduled" ? "予定" : m.status==="active" ? "試合中" : m.status==="finished" ? "終了" : m.status==="abandoned" ? "途中終了" : m.status==="canceled" ? "中止" : m.status==="suspended" ? "中断" : m.status}
                   </span>
                 </div>
                 <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between" }}>
@@ -7987,7 +7989,7 @@ function TournamentDetail({ tournament, onBack, onSaved, onOpenMatch, onOpenTeam
                       </div>
                     </div>
                   </div>
-                  {!reorderMode && m.status!=="scheduled" && m.status!=="waiting" && <div style={{ fontSize:26, fontWeight:900, color:myWin?C.teamA:oppWin?C.teamB:C.textSec, minWidth:52, textAlign:"right" }}>{myScore}-{oppScore}</div>}
+                  {!reorderMode && m.status!=="scheduled" && m.status!=="waiting" && m.status!=="canceled" && <div style={{ fontSize:26, fontWeight:900, color:myWin?C.teamA:oppWin?C.teamB:C.textSec, minWidth:52, textAlign:"right" }}>{myScore}-{oppScore}</div>}
                   {reorderMode && (
                     <div style={{ display:"flex", flexDirection:"column", gap:6, marginLeft:8 }} onClick={e=>e.stopPropagation()}>
                       {[["⤒", 0], ["▲", idx-1], ["▼", idx+1]].map(([label, to]) => {
@@ -11461,7 +11463,7 @@ function DrawBracket({ tournament, category, mySchoolName, onOpenMatch, onCopyMa
                       {sideRow(bottomSide, false)}
                       {mi && mi.status !== "scheduled" && (
                         <div style={{ padding: "5px 9px", fontSize: 10, color: mi.status === "active" ? C.live : mi.status === "waiting" ? C.wait : C.textSec, fontWeight: (mi.status === "active" || mi.status === "waiting") ? 700 : 400 }}>
-                          {mi.status === "active" ? "🔵 進行中" : mi.status === "waiting" ? "⏳ 待機中" : mi.status === "abandoned" ? "途中終了" : mi.status === "suspended" ? "中断" : isWalkover ? "不戦勝で終了" : "試合終了"}
+                          {mi.status === "active" ? "🔵 進行中" : mi.status === "waiting" ? "⏳ 待機中" : mi.status === "abandoned" ? "途中終了" : mi.status === "canceled" ? "中止" : mi.status === "suspended" ? "中断" : isWalkover ? "不戦勝で終了" : "試合終了"}
                         </div>
                       )}
                       {winnerSide && !alreadyAdvanced && !!rounds[rn + 1] && (
@@ -20585,6 +20587,7 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
   const [videoSaving, setVideoSaving] = useState(false); // ★保存中は「戻る」ボタンを押しても未保存警告が出ないよう、保存完了までモーダルを閉じない
   const [suspendConfirm, setSuspendConfirm] = useState(false); // 中断確認ダイアログ
   const [abandonConfirm, setAbandonConfirm] = useState(false); // 途中終了確認ダイアログ
+  const [cancelConfirm, setCancelConfirm] = useState(false); // ★試合の「中止にする」の確認（2026-12）
   const [undoConfirm, setUndoConfirm] = useState(false); // 1点前に戻す確認ダイアログ
   const [gameOverUndoConfirm, setGameOverUndoConfirm] = useState(false); // ゲーム終了直後の「1点前に戻す」確認ダイアログ
   const [resetConfirm, setResetConfirm] = useState(false); // スコアリセット確認ダイアログ
@@ -21541,7 +21544,14 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
               >🗑️ スコア全削除</button>
             </div>
           )}
-          {!correctMode&&match.games.length===0&&match.status!=="finished"&&!viewOnly&&(
+          {/* ★中止にした試合（2026-12）：開始ボタンなどの代わりに「中止を取り消す」だけを出す。確認なしで予定に戻す */}
+          {!correctMode&&match.games.length===0&&match.status==="canceled"&&!viewOnly&&(
+            <button
+              style={{ width:"100%", padding:"12px 16px", background:C.gray, color:C.textSec, border:"none", borderRadius:14, fontSize:14, fontWeight:700, cursor:"pointer", marginTop:4 }}
+              onClick={()=>persist({ ...match, status:"scheduled" })}
+            >中止を取り消す</button>
+          )}
+          {!correctMode&&match.games.length===0&&match.status!=="finished"&&match.status!=="canceled"&&!viewOnly&&(
             <div style={{ padding:"4px 0 0" }}>
               {/* ★第1ゲームの準備カード（案A）：最初にサーブするペアを切り替えボタンで選び、
                   第1ゲームで分かる2つ（サーブ側のサーブの1人目・レシーブ側のレシーブの1人目）だけを並べる。
@@ -21641,6 +21651,13 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
                       aria-label="LINEで共有"
                     ><svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M12 3C6.48 3 2 6.69 2 11.25c0 2.99 1.91 5.61 4.79 7.08-.21.79-.76 2.83-.87 3.27-.14.55.2.54.42.4.17-.11 2.77-1.88 3.89-2.65.57.08 1.16.13 1.77.13 5.52 0 10-3.69 10-8.25S17.52 3 12 3z" fill="white"/></svg></button>
                   </div>
+                )}
+                {/* ★試合の中止（雨天・大会中止など）。2026-12 */}
+                {(match.status==="scheduled" || match.status==="waiting") && (
+                  <button
+                    style={{ width:"100%", padding:"12px 16px", background:C.gray, color:C.textSec, border:"none", borderRadius:14, fontSize:14, fontWeight:700, cursor:"pointer" }}
+                    onClick={()=>setCancelConfirm(true)}
+                  >中止にする</button>
                 )}
               </div>
             </div>
@@ -22854,6 +22871,21 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
                 }
                 onBack();
               }}>中断する</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {cancelConfirm && (
+        <Modal onClose={()=>setCancelConfirm(false)}>
+          <div style={{ textAlign:"center" }}>
+            <h3 style={{ fontSize:16, fontWeight:800, marginBottom:16 }}>この試合を中止にしますか？</h3>
+            <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
+              <button style={{ padding:11, background:"#f0f0f0", color:C.text, border:"none", borderRadius:10, fontSize:13, fontWeight:700, cursor:"pointer" }} onClick={()=>setCancelConfirm(false)}>やめる</button>
+              <button style={{ padding:11, background:C.navy, color:C.white, border:"none", borderRadius:10, fontSize:13, fontWeight:700, cursor:"pointer" }} onClick={()=>{
+                setCancelConfirm(false);
+                persist({ ...match, status:"canceled" });
+              }}>中止にする</button>
             </div>
           </div>
         </Modal>
