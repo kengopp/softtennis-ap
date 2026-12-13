@@ -22885,6 +22885,7 @@ function ScoreRecordInner({ practice, initialMatch, onBack, onEdit, onReload, on
               <button style={{ padding:11, background:C.navy, color:C.white, border:"none", borderRadius:10, fontSize:13, fontWeight:700, cursor:"pointer" }} onClick={()=>{
                 setCancelConfirm(false);
                 persist({ ...match, status:"canceled" });
+                onBack(); // ★中止にしたら試合一覧に戻る（保存は裏で続く。途中終了と同じ）
               }}>中止にする</button>
             </div>
           </div>
