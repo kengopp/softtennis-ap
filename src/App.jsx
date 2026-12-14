@@ -2644,16 +2644,45 @@ async function getPlayerRoster({ fresh = false } = {}) {
 // ★試合を作ったときに、まだ選手マスターにいない選手をまとめて登録する。
 //   以前は選手ごとに選手マスター全件を取り直し（4人なら4回）、しかも終わるまで記録画面に進めなかった。
 //   選手マスターの取得は1回にし、呼び出し側は完了を待たずに先へ進む。
+// ★自分の学校名（学校マスターの名前）を返す。取得できないときは ""。
+async function getMyOwnSchoolName() {
+  try {
+    const profile = await getMyProfile();
+    if (!profile?.school_id) return "";
+    const schools = await getSchools();
+    return (schools.find(s => s.id === profile.school_id)?.name || "").trim();
+  } catch (e) { return ""; }
+}
+
+// ★選手マスター上で「自チーム（自分の学校）の選手」として扱ってよいか。
+//   以前、他校どうしの試合を記録したときに左側（チームA）の選手が自チームとして登録されてしまっていたため、
+//   チーム名に自分の学校以外の名前が入っている選手は自チームとして扱わない。
+function isOwnSchoolPlayer(p, ownSchoolName) {
+  if (!p || !p.is_own_team) return false;
+  const team = (p.team_name || "").trim();
+  if (!team || !ownSchoolName) return true;
+  return team === ownSchoolName.trim();
+}
+
 async function autoRegisterPlayersToRoster(entries) {
   let roster;
   try { roster = await getPlayerRoster(); } catch (e) { console.error("選手マスター自動登録エラー:", e); return; }
+  // ★自チームとして登録するのは、チーム名が自分の学校の選手だけ。
+  //   他校どうしの試合を記録したときに、左側の選手が自チームとして登録されないようにする。
+  //   チーム名が空欄のときは従来どおり呼び出し元の指定（左側＝自チーム）に従う。
+  const ownSchoolName = await getMyOwnSchoolName();
+  const decideOwn = (teamName, fallback) => {
+    const t = (teamName || "").trim();
+    if (!t || !ownSchoolName) return fallback;
+    return t === ownSchoolName;
+  };
   // ★空白の有無だけが違う同一人物を別選手として重複登録しないよう、比較は空白を除去して行う
   const existingNames = new Set(roster.map(p => normalizePlayerName(p.player_name)));
   for (const { name, teamName, isOwnTeam } of entries) {
     const baseName = (name || "").trim();
     if (!baseName || existingNames.has(normalizePlayerName(baseName))) continue;
     try {
-      await savePlayer({ player_name: baseName, is_own_team: isOwnTeam, team_name: teamName || null });
+      await savePlayer({ player_name: baseName, is_own_team: decideOwn(teamName, isOwnTeam), team_name: teamName || null });
       existingNames.add(normalizePlayerName(baseName));
     } catch (e) {
       console.error("選手マスター自動登録エラー:", e);
@@ -6831,7 +6860,11 @@ function TournamentFormFields({ initial, onCancel, onSave }) {
   const [rosterSearch, setRosterSearch] = useState("");
   useEffect(() => { getVenueHistory().then(setVenues); }, []);
   const [autoLinkFrom, setAutoLinkFrom] = useState(null); // ★会場を選んで前回のリンクを自動で入れたとき、その会場名
-  useEffect(() => { getPlayerRoster().then(list => setRoster(list.filter(p => p.is_own_team))); }, []);
+  // ★チーム名に自分の学校以外が入っている選手（他校の試合の記録で誤って自チーム登録された選手）は出さない
+  useEffect(() => {
+    Promise.all([getPlayerRoster(), getMyOwnSchoolName()])
+      .then(([list, ownName]) => setRoster(list.filter(p => isOwnSchoolPlayer(p, ownName))));
+  }, []);
 
   function toggleParticipant(id) {
     setParticipantIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
