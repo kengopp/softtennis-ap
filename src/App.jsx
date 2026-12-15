@@ -5481,6 +5481,9 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
   const [confirmDeleteTournament, setConfirmDeleteTournament] = useState(null);
   const [confirmCancelTournament, setConfirmCancelTournament] = useState(null); // ★「中止にする」の確認（大会の行データ）
   const [openTournamentMenuId, setOpenTournamentMenuId] = useState(null); // ★カード下部「その他」メニューの開閉
+  // ★「その他」メニューを出す位置。カードの枠で切れて「編集」が見えなくなっていたため、
+  //   ボタンの画面上の位置から、空いている側（上か下）に画面基準で表示する。
+  const [tournamentMenuPos, setTournamentMenuPos] = useState(null);
   const [participantsModalFor, setParticipantsModalFor] = useState(null); // ★「参加選手」タップ時のポップアップ（大会オブジェクト）
   const [breakdownModalFor, setBreakdownModalFor] = useState(null); // ★「試合数」タップ時のポップアップ（大会オブジェクト）
   const [playerRoster, setPlayerRoster] = useState([]); // ★参加選手一覧の名前表示用：選手マスター全件
@@ -6328,13 +6331,26 @@ function MatchList({ onNew, onNewPractice, onOpenPractice, onOpen, onCopy, onPro
                     ); })()}
                     <button
                       style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", gap:5, borderRadius:10, padding:"8px 6px", fontSize:12, fontWeight:700, background: isPast ? "#f7f8fa" : "#fff", color: isPast ? C.textSec : "#1e2a44", border:"1px solid #e5e7eb", cursor:"pointer" }}
-                      onClick={e=>{ e.stopPropagation(); setOpenTournamentMenuId(v => v===t.id ? null : t.id); }}
+                      onClick={e=>{
+                        e.stopPropagation();
+                        if (openTournamentMenuId === t.id) { setOpenTournamentMenuId(null); return; }
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const vh = window.innerHeight, vw = window.innerWidth;
+                        const MENU_H = 190;      // メニュー4項目ぶんの高さの目安
+                        const BOTTOM_NAV = 90;   // 下のメニュー（ホーム・試合…）の高さの目安
+                        const spaceBelow = vh - r.bottom - BOTTOM_NAV;
+                        const right = Math.max(8, vw - r.right);
+                        setTournamentMenuPos(spaceBelow >= MENU_H || spaceBelow >= r.top
+                          ? { top: r.bottom + 4, right }
+                          : { bottom: vh - r.top + 4, right });
+                        setOpenTournamentMenuId(t.id);
+                      }}
                     >⋯ その他</button>
                   </div>
                   {openTournamentMenuId === t.id && (
                     <>
-                      <div style={{ position:"fixed", inset:0, zIndex:9 }} onClick={()=>setOpenTournamentMenuId(null)} />
-                      <div style={{ position:"absolute", right:14, bottom:56, width:150, background:C.white, border:"1px solid "+C.border, borderRadius:10, boxShadow:"0 4px 16px rgba(0,0,0,0.12)", overflow:"hidden", zIndex:10 }}>
+                      <div style={{ position:"fixed", inset:0, zIndex:999 }} onClick={e=>{ e.stopPropagation(); setOpenTournamentMenuId(null); }} />
+                      <div style={{ position:"fixed", ...(tournamentMenuPos || { right:14, bottom:56 }), width:150, maxHeight:"70vh", overflowY:"auto", background:C.white, border:"1px solid "+C.border, borderRadius:10, boxShadow:"0 4px 16px rgba(0,0,0,0.12)", zIndex:1000 }}>
                         <button
                           style={{ display:"block", width:"100%", textAlign:"left", padding:"11px 14px", border:"none", background:C.white, fontSize:13, fontWeight:700, cursor:"pointer", color:C.text }}
                           onClick={e=>{ e.stopPropagation(); setOpenTournamentMenuId(null); setEditingTournament(t); setShowTournamentModal(true); }}
