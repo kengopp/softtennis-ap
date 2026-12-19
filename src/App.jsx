@@ -1749,7 +1749,7 @@ async function replaceMatchPlayers(matchId, players) {
   // 安全装置：保存内容が空なのに登録済みの選手がいる場合は、読み込みの失敗とみなして触らない
   if (rows.length === 0 && cur.length > 0) {
     console.error("replaceMatchPlayers: 既存の選手がいるのに保存内容が空のため、何もしませんでした。match_id=", matchId);
-    return;
+    return true; // ★安全装置で保存をスキップした印（呼び出し側で「DBと手元が一致しない」と判断するため）
   }
   const keyOf = r => [r.id, r.team, r.player_name || "", r.club_name || "", r.position || "", Number(r.order_num) || 0, r.entry_no || ""].join("\u0001");
   const sameAsNow = rows.length === cur.length && rows.map(keyOf).sort().join("\u0002") === cur.map(keyOf).sort().join("\u0002");
@@ -1943,7 +1943,8 @@ async function saveMatch(match, { isNew = false, incremental = false } = {}) {
   // ★安全装置：本来選手が登録されているはずの試合で、保存内容の選手が0人の場合は
   // 　取得エラー等で空のまま読み込んでしまった可能性が高いため、削除をスキップして実データを保護する
   // ★選手は「変わったときだけ」「先に保存してから古い行を消す」安全な入れ替えにする（空のときに消さない安全装置も中にある）
-  await replaceMatchPlayers(match.id, match.players);
+  // ★戻り値 true ＝ 安全装置で選手の保存をスキップした（このときは差分保存用の控えを作らない）
+  const playersLooksLikeAccidentalWipe = (await replaceMatchPlayers(match.id, match.players)) === true;
 
   // ゲーム・ポイント・フォルト：
   // ★以前は「全部削除→全部挿入」の順で処理していたが、連続でスコア登録が走ると
