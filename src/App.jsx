@@ -4620,26 +4620,39 @@ function CoursePicker({ value, onChange }) {
 }
 
 // ★モーダル表示中に背景（body）がスクロールしてしまうのを防ぐ（主にiOSで発生する不具合対策）
+// ★小窓が2枚重なる場合（ゲーム終了の小窓の上に「1点前に戻しますか？」が出る等）に備えて、
+//   「今いくつロックしているか」を数え、最初の1枚で固定・最後の1枚が閉じたときだけ元に戻す。
+//   以前は小窓ごとに「開く前の状態」を覚えて戻していたため、2枚が同時に閉じると
+//   後から戻した方が「固定中」の状態を書き戻してしまい、画面がスクロールしなくなっていた。
+let _bodyLockCount = 0;
+let _bodyLockSaved = null;
 function useBodyScrollLock(locked) {
   useEffect(() => {
     if (!locked) return;
-    const scrollY = window.scrollY;
     const body = document.body;
-    const prev = { position: body.style.position, top: body.style.top, left: body.style.left, right: body.style.right, width: body.style.width, overflow: body.style.overflow };
-    body.style.position = "fixed";
-    body.style.top = `-${scrollY}px`;
-    body.style.left = "0";
-    body.style.right = "0";
-    body.style.width = "100%";
-    body.style.overflow = "hidden";
+    if (_bodyLockCount === 0) {
+      const scrollY = window.scrollY;
+      _bodyLockSaved = { scrollY, position: body.style.position, top: body.style.top, left: body.style.left, right: body.style.right, width: body.style.width, overflow: body.style.overflow };
+      body.style.position = "fixed";
+      body.style.top = `-${scrollY}px`;
+      body.style.left = "0";
+      body.style.right = "0";
+      body.style.width = "100%";
+      body.style.overflow = "hidden";
+    }
+    _bodyLockCount++;
     return () => {
+      _bodyLockCount = Math.max(0, _bodyLockCount - 1);
+      if (_bodyLockCount > 0 || !_bodyLockSaved) return;
+      const prev = _bodyLockSaved;
+      _bodyLockSaved = null;
       body.style.position = prev.position;
       body.style.top = prev.top;
       body.style.left = prev.left;
       body.style.right = prev.right;
       body.style.width = prev.width;
       body.style.overflow = prev.overflow;
-      window.scrollTo(0, scrollY);
+      window.scrollTo(0, prev.scrollY);
     };
   }, [locked]);
 }
